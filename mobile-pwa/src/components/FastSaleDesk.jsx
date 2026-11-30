@@ -276,15 +276,22 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                     {items.map(item => {
                         const options = parseOptions(item.selected_options);
                         const sum = Number(item.price || 0) * (item.quantity || 1);
+                        const paid = item.status === 'Ödendi';
                         return (
-                            <div key={item.id} className="fast-line">
+                            <div key={item.id} className={`fast-line${paid ? ' paid' : ''}`}>
                                 <div>
-                                    <strong>{item.quantity}x {item.Product?.name || 'Ürün'}</strong>
+                                    <strong className={paid ? 'struck' : ''}>{item.quantity}x {item.Product?.name || 'Ürün'}</strong>
                                     {options.length > 0 && <span>{options.map(opt => opt.name).join(', ')}</span>}
                                 </div>
                                 <div className="fast-line-side">
-                                    <b>{money(sum)}</b>
-                                    <button type="button" onClick={() => decrease(item.id)} aria-label="Bir adet düş">-</button>
+                                    {paid ? (
+                                        <span className="badge-paid">ÖDENDİ</span>
+                                    ) : (
+                                        <>
+                                            <b>{money(sum)}</b>
+                                            <button type="button" onClick={() => decrease(item.id)} aria-label="Bir adet düş">-</button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         );

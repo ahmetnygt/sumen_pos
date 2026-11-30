@@ -484,15 +484,31 @@
     left: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(0, 0, 0, 0.9);
-    backdrop-filter: blur(8px);
+    background: transparent;
     display: flex;
     justify-content: center;
     align-items: center;
+    overflow: hidden;
     z-index: 10001;
 }
 
+.checkout-modal-overlay::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.9);
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    transition: opacity 360ms ease;
+}
+
+.checkout-modal-overlay.open::before {
+    opacity: 1;
+}
+
 .checkout-modal-box {
+    position: relative;
+    z-index: 1;
     background: var(--bg-color);
     width: 1300px;
     max-width: 98vw;
@@ -504,6 +520,19 @@
     overflow: hidden;
     border: 1px solid #333;
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.9);
+    transform: translateY(calc(50vh + 50% + 24px));
+    transition: transform 360ms cubic-bezier(0.16, 0.5, 0.18, 1);
+}
+
+.checkout-modal-overlay.open .checkout-modal-box {
+    transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .checkout-modal-overlay::before,
+    .checkout-modal-box {
+        transition: none;
+    }
 }
 
 .modal-header {

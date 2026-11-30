@@ -46,6 +46,9 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
     const [activeOptions, setActiveOptions] = useState([]);
     const [stockWarn, setStockWarn] = useState(null);
     const [showCheckout, setShowCheckout] = useState(false);
+    const [checkoutOpen, setCheckoutOpen] = useState(false);
+    const checkoutTimer = useRef(null);
+    const payGen = useRef(0);
     const [discountType, setDiscountType] = useState('amount');
     const [discountValue, setDiscountValue] = useState('');
     const [payAmount, setPayAmount] = useState('');
@@ -79,6 +82,8 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         });
         return () => { live = false; };
     }, []);
+
+    useEffect(() => () => clearTimeout(checkoutTimer.current), []);
 
     const items = order?.OrderItems || [];
     const { total, discount, paid, remaining } = totalsOf(order);
@@ -186,7 +191,35 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         setPayAmount(remaining.toFixed(2));
         setModalError('');
         setActiveInput('payAmount');
+        clearTimeout(checkoutTimer.current);
         setShowCheckout(true);
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setCheckoutOpen(true);
+            return;
+        }
+        setCheckoutOpen(false);
+        const gen = ++payGen.current;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (payGen.current === gen) setCheckoutOpen(true);
+        }));
+    };
+
+    const closePay = (after) => {
+        payGen.current += 1;
+        if (!showCheckout) return;
+        const finish = () => {
+            setCheckoutOpen(false);
+            setShowCheckout(false);
+            after?.();
+        };
+        if (!checkoutOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            clearTimeout(checkoutTimer.current);
+            finish();
+            return;
+        }
+        setCheckoutOpen(false);
+        clearTimeout(checkoutTimer.current);
+        checkoutTimer.current = setTimeout(finish, 360);
     };
 
     const handleQtyChange = (item, delta) => {
@@ -231,7 +264,7 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         else setPayAmount(prev => prev.slice(0, -1));
     };
 
-    useNumpadKeys(showCheckout, {
+    useNumpadKeys(checkoutOpen, {
         onDigit: handleNumpad,
         onDot: () => handleNumpad('.'),
         onBackspace: backspaceNumpad,
@@ -294,10 +327,11 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                 paidItems
             });
             if (res.data.isFullyPaid) {
-                setShowCheckout(false);
-                setOrder(emptyTicket());
-                setSelectedQuantities({});
-                onPaid?.();
+                closePay(() => {
+                    setOrder(emptyTicket());
+                    setSelectedQuantities({});
+                    onPaid?.();
+                });
                 return;
             }
             setOrder(res.data.order?.id ? res.data.order : emptyTicket());
@@ -316,27 +350,39 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         if (done) onPaid?.();
     };
 
+    useEffect(() => {
+        const onKey = (event) => {
+            if (event.key !== 'Escape') return;
+            if (showCheckout) { closePay(); return; }
+            if (showModal) { setShowModal(false); return; }
+            if (stockWarn) { setStockWarn(null); return; }
+            if (notice) closeNotice();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [showCheckout, checkoutOpen, showModal, stockWarn, notice]);
+
     return (
         <div className={`fast-sale-desk${page ? ' page' : ''}${stacked ? ' stacked' : ''}`}>
             <div className="fast-menu">
-                <div className="fast-cats">
+                <div className="category-slider">
                     {menu.map(cat => (
-                        <button key={cat.id} type="button" className={cat.id === categoryId ? 'active' : ''} onClick={() => setCategoryId(cat.id)}>
+                        <button key={cat.id} type="button" className={`cat-btn ${cat.id === categoryId ? 'active' : ''}`} onClick={() => setCategoryId(cat.id)}>
                             <MenuGlyph name={cat.icon} />
                             {cat.name}
                         </button>
                     ))}
                 </div>
-                <div className="fast-products">
+                <div className="product-grid">
                     {products.map(row => (
-                        <button key={row.id} type="button" className="fast-product" onClick={() => openProduct(row)}>
-                            <span className="fast-visual">
+                        <button key={row.id} type="button" className="prod-btn" onClick={() => openProduct(row)}>
+                            <span className="prod-visual">
                                 <ProductMark photo={row.photo} icon={category?.icon} />
                             </span>
-                            <span className="fast-name">{row.name}</span>
-                            <span className="fast-price">{money(row.price)}</span>
+                            <span className="prod-name">{row.name}</span>
+                            <span className="prod-price">₺{Number(row.price || 0).toFixed(2)}</span>
                             {shortageText(availability.products?.[row.id]) && (
-                                <span className="fast-short">Stok yok: {shortageText(availability.products[row.id])}</span>
+                                <span style={{ color: '#ff6b6b', fontSize: '11px' }}>Stok yok: {shortageText(availability.products[row.id])}</span>
                             )}
                         </button>
                     ))}
@@ -354,15 +400,22 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                     {items.map(item => {
                         const options = parseOptions(item.selected_options);
                         const sum = Number(item.price || 0) * (item.quantity || 1);
+                        const paid = item.status === 'Ödendi';
                         return (
-                            <div key={item.id} className="fast-line">
+                            <div key={item.id} className={`fast-line${paid ? ' paid' : ''}`}>
                                 <div>
-                                    <strong>{item.quantity}x {item.Product?.name || 'Ürün'}</strong>
+                                    <strong className={paid ? 'struck' : ''}>{item.quantity}x {item.Product?.name || 'Ürün'}</strong>
                                     {options.length > 0 && <span>{options.map(opt => opt.name).join(', ')}</span>}
                                 </div>
                                 <div className="fast-line-side">
-                                    <b>{money(sum)}</b>
-                                    <button type="button" onClick={() => decrease(item.id)} aria-label="Bir adet düş">-</button>
+                                    {paid ? (
+                                        <span className="badge-paid">ÖDENDİ</span>
+                                    ) : (
+                                        <>
+                                            <b>{money(sum)}</b>
+                                            <button type="button" onClick={() => decrease(item.id)} aria-label="Bir adet düş">-</button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         );
@@ -380,36 +433,61 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
             </aside>
 
             {showModal && product && (
-                <div className="fast-modal">
-                    <div className="fast-modal-card">
-                        <h3>{product.name}</h3>
-                        <p>Lütfen tercihlerinizi belirleyin</p>
-                        <div className="fast-modal-scroll">
-                            {product.ProductOptionGroups.map(group => (
-                                <section key={group.id}>
-                                    <h4>{group.name} · {group.type === 'secim' ? 'Zorunlu' : 'İsteğe bağlı'}</h4>
-                                    <div className="fast-options">
-                                        {group.ProductOptions.map(opt => {
-                                            const selected = activeOptions.some(row => row.id === opt.id);
+                <div className="modal-overlay">
+                    <div className="modal-content" style={{ maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
+                        <div className="modal-header">
+                            <h3>{product.name}</h3>
+                            <p>Lütfen tercihlerinizi belirleyin</p>
+                        </div>
+                        <div className="options-groups-container" style={{ overflowY: 'auto', padding: '10px 0', flex: 1 }}>
+                            {(product.ProductOptionGroups || []).map(group => (
+                                <div key={group.id} className="option-group-section" style={{ marginBottom: '20px', background: '#111', padding: '15px', borderRadius: '10px', border: '1px solid #333' }}>
+                                    <h4 style={{ color: group.type === 'secim' ? '#ff4444' : '#00ffcc', margin: '0 0 15px 0', fontSize: '14px', borderBottom: '1px solid #222', paddingBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>{group.name.toUpperCase()}</span>
+                                        <span style={{ fontSize: '11px', opacity: 0.8 }}>{group.type === 'secim' ? 'ZORUNLU (1 Seçim)' : 'İSTEĞE BAĞLI'}</span>
+                                    </h4>
+                                    <div className="options-grid">
+                                        {(group.ProductOptions || []).map(opt => {
+                                            const isSelected = activeOptions.some(row => row.id === opt.id);
                                             return (
-                                                <button key={opt.id} type="button" className={selected ? 'selected' : ''} onClick={() => chooseOption(group, opt)}>
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    className={`option-btn ${isSelected ? 'selected' : ''}`}
+                                                    onClick={() => chooseOption(group, opt)}
+                                                    style={{
+                                                        borderColor: isSelected ? (group.type === 'secim' ? '#ff4444' : '#00ffcc') : '#333',
+                                                        background: isSelected ? (group.type === 'secim' ? 'rgba(255, 68, 68, 0.1)' : 'rgba(0, 255, 204, 0.1)') : '#1a1a1a',
+                                                        color: isSelected ? '#fff' : '#aaa',
+                                                        transition: '0.2s'
+                                                    }}
+                                                >
                                                     <span>{opt.name}{shortageText(availability.options?.[opt.id]) ? ` · Stok yok: ${shortageText(availability.options[opt.id])}` : ''}</span>
-                                                    <em>{Number(opt.price_diff) > 0 ? `+${money(opt.price_diff)}` : money(0)}</em>
+                                                    <span className="option-price">
+                                                        {parseFloat(opt.price_diff) > 0 ? `+₺${opt.price_diff}` : '₺0.00'}
+                                                    </span>
                                                 </button>
                                             );
                                         })}
                                     </div>
-                                </section>
+                                </div>
                             ))}
                         </div>
-                        <div className="fast-modal-actions">
-                            <button type="button" className="ghost" onClick={() => setShowModal(false)}>İptal</button>
+                        <div className="modal-actions" style={{ marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #333' }}>
+                            <button type="button" className="cancel-btn" onClick={() => setShowModal(false)}>İptal</button>
                             <button
                                 type="button"
+                                className="confirm-btn"
                                 disabled={!optionsReady()}
                                 onClick={() => { setShowModal(false); stage(product, activeOptions); }}
+                                style={{
+                                    opacity: optionsReady() ? 1 : 0.4,
+                                    cursor: optionsReady() ? 'pointer' : 'not-allowed',
+                                    background: optionsReady() ? 'var(--accent)' : '#555',
+                                    color: optionsReady() ? 'var(--accent-ink)' : '#888'
+                                }}
                             >
-                                {optionsReady() ? 'Siparişe ekle' : 'Seçimleri tamamlayın'}
+                                {optionsReady() ? 'Siparişe Ekle' : 'Seçimleri Tamamlayın'}
                             </button>
                         </div>
                     </div>
@@ -417,11 +495,11 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
             )}
 
             {showCheckout && (
-                <div className="checkout-modal-overlay">
+                <div className={`checkout-modal-overlay${checkoutOpen ? ' open' : ''}`}>
                     <div className="checkout-modal-box">
                         <div className="modal-header">
                             <h2>TAHSİLAT VE İSKONTO - HIZLI SATIŞ</h2>
-                            <button type="button" className="close-icon" onClick={() => setShowCheckout(false)}>✖</button>
+                            <button type="button" className="close-icon" onClick={() => closePay()}>✖</button>
                         </div>
                         <div className="modal-body">
                             <div className="modal-col modal-products">

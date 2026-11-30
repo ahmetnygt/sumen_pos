@@ -182,6 +182,19 @@ const Login = () => {
     onClear: handleClear
   });
 
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'Enter' || loading || confirmLeave) return;
+      if (event.target?.classList?.contains('login-btn')) return;
+      event.preventDefault();
+      if (branches) handleSelectBranch();
+      else if (staffMode || systemMode) handleLogin();
+      else if (companyCode.length === 4) lookupCompany(companyCode);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [loading, confirmLeave, branches, staffMode, systemMode, companyCode, userPin, passPin, selectedBranch, brand]);
+
   const subtitle = branches
     ? 'Şube Seçimi'
     : systemMode

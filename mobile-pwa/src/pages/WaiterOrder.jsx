@@ -110,6 +110,9 @@ const WaiterOrder = () => {
     const [noteDraft, setNoteDraft] = useState('');
     const [stockWarn, setStockWarn] = useState(null);
     const [showCheckout, setShowCheckout] = useState(false);
+    const [checkoutOpen, setCheckoutOpen] = useState(false);
+    const checkoutTimer = useRef(null);
+    const payGen = useRef(0);
     const [payAmount, setPayAmount] = useState('');
     const [selectedQuantities, setSelectedQuantities] = useState({});
     const [modalError, setModalError] = useState('');
@@ -190,7 +193,7 @@ const WaiterOrder = () => {
             });
 
             if (res.data.isFullyPaid) {
-                setShowCheckout(false); navigate('/waiter-dashboard');
+                closePay(() => navigate('/waiter-dashboard'));
             } else if (tableId === 'fast') {
                 setSelectedQuantities({});
                 setOrder(res.data.order?.id ? res.data.order : { OrderItems: [], total_amount: 0, paid_amount: 0, discount_amount: 0 });
@@ -559,20 +562,56 @@ const WaiterOrder = () => {
         return acc;
     }, {}) || {};
 
+    const openPay = (amount) => {
+        clearTimeout(checkoutTimer.current);
+        setPayAmount(amount);
+        setActiveInput('payAmount');
+        setShowCheckout(true);
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setCheckoutOpen(true);
+            return;
+        }
+        setCheckoutOpen(false);
+        const gen = ++payGen.current;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (payGen.current === gen) setCheckoutOpen(true);
+        }));
+    };
+
+    const closePay = (after) => {
+        payGen.current += 1;
+        if (!showCheckout) return;
+        const finish = () => {
+            setCheckoutOpen(false);
+            setShowCheckout(false);
+            after?.();
+        };
+        if (!checkoutOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            clearTimeout(checkoutTimer.current);
+            finish();
+            return;
+        }
+        setCheckoutOpen(false);
+        clearTimeout(checkoutTimer.current);
+        checkoutTimer.current = setTimeout(finish, 360);
+    };
+
+    useEffect(() => () => clearTimeout(checkoutTimer.current), []);
+
     useEffect(() => {
         if (tableId === 'fast') return undefined;
         const onKey = (event) => {
             if (event.key !== 'Escape') return;
-            if (showCheckout) { setShowCheckout(false); return; }
+            if (showCheckout) { closePay(); return; }
             if (showModal) { closeOptions(); return; }
             if (stockWarn) { setStockWarn(null); return; }
             navigate('/waiter-dashboard');
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [tableId, showCheckout, showModal, stockWarn, navigate]);
+    }, [tableId, showCheckout, checkoutOpen, showModal, stockWarn, navigate]);
 
-    useNumpadKeys(showCheckout, {
+    useNumpadKeys(checkoutOpen, {
         onDigit: handleNumpad,
         onDot: () => handleNumpad('.'),
         onBackspace: handleNumpadBackspace,
@@ -607,34 +646,36 @@ const WaiterOrder = () => {
                             <p style={{ color: '#444', fontSize: '12px', fontStyle: 'italic' }}>Kayıtlı sipariş yok.</p>
                         ) : (
                             <ul className="order-list">
-                                {Object.values(groupedOrderItems).map(gItem => (
-                                    <li key={`${gItem.product_id}-${gItem.status}-${Math.random()}`} className="order-list-item">
+                                {Object.values(groupedOrderItems).map(gItem => {
+                                    const paid = gItem.status === 'Ödendi';
+                                    return (
+                                    <li key={`${gItem.product_id}-${gItem.status}-${gItem.uniqueId || gItem.id}`} className={`order-list-item${paid ? ' paid-item' : ''}`}>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                                <span style={{ color: gItem.status === 'Ödendi' ? '#555' : 'var(--text-color)', fontWeight: 'bold', fontSize: '13px', textDecoration: gItem.status === 'Ödendi' ? 'line-through' : 'none' }}>
-                                                    {gItem.totalQty}x {gItem.Product?.name}
-                                                </span>
-                                                {gItem.status === 'Ödendi' && <span className="paid-badge-small">ÖDENDİ</span>}
-                                            </div>
+                                            <span className={paid ? 'paid-name' : ''} style={paid ? undefined : { color: 'var(--text-color)', fontWeight: 'bold', fontSize: '13px' }}>
+                                                {gItem.totalQty}x {gItem.Product?.name}
+                                            </span>
                                             {Array.isArray(gItem.selected_options) && gItem.selected_options.length > 0 && (
-                                                <div style={{ fontSize: '11px', color: gItem.status === 'Ödendi' ? '#555' : 'var(--accent)', paddingLeft: '10px' }}>
+                                                <div style={{ fontSize: '11px', color: 'var(--accent)', paddingLeft: '10px' }}>
                                                     ↳ + {gItem.selected_options.map(o => o.name).join(', ')}
                                                 </div>
                                             )}
                                             {gItem.note ? <div style={{ fontSize: '11px', color: '#aaa', paddingLeft: '10px' }}>{gItem.note}</div> : null}
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <strong style={{ color: gItem.status === 'Ödendi' ? '#555' : 'var(--text-muted)', textDecoration: gItem.status === 'Ödendi' ? 'line-through' : 'none' }}>
-                                                ₺{gItem.sumPrice.toFixed(2)}
-                                            </strong>
-                                            {gItem.status !== 'Ödendi' && (
-                                                tableId === 'fast'
-                                                    ? <button className="minus-btn" onClick={() => decreaseFast((gItem.itemIds || [gItem.id])[0])}>-</button>
-                                                    : <button className="cancel-btn-small" onClick={() => handleCancelItem(gItem.itemIds || [gItem.id])}>✕</button>
+                                            {paid ? (
+                                                <span className="badge-paid">ÖDENDİ</span>
+                                            ) : (
+                                                <>
+                                                    <strong style={{ color: 'var(--text-muted)' }}>₺{gItem.sumPrice.toFixed(2)}</strong>
+                                                    {tableId === 'fast'
+                                                        ? <button className="minus-btn" onClick={() => decreaseFast((gItem.itemIds || [gItem.id])[0])}>-</button>
+                                                        : <button className="cancel-btn-small" onClick={() => handleCancelItem(gItem.itemIds || [gItem.id])}>✕</button>}
+                                                </>
                                             )}
                                         </div>
                                     </li>
-                                ))}
+                                    );
+                                })}
                             </ul>
                         )}
 
@@ -672,13 +713,13 @@ const WaiterOrder = () => {
 
                         {tableId === 'fast' ? (
                             order?.id && (order.OrderItems || []).some(item => item.status !== 'Ödendi') && (
-                                <button className="mobile-checkout-btn" onClick={() => { setShowCheckout(true); setPayAmount(Math.max(0, remaining).toFixed(2)); setActiveInput('payAmount'); }}>💳 ÖDEME AL & İSKONTO</button>
+                                <button className="mobile-checkout-btn" onClick={() => openPay(Math.max(0, remaining).toFixed(2))}>💳 ÖDEME AL & İSKONTO</button>
                             )
                         ) : pendingItems.length > 0 ? (
                             <button className="send-order-btn pulse-anim" onClick={() => handleSendPendingOrders()}>🚀 MUTFAĞA GÖNDER</button>
                         ) : (
                             order && remaining > 0 && orderItemsSafe.length > 0 && (
-                                <button className="mobile-checkout-btn" onClick={() => { setShowCheckout(true); setPayAmount(remaining.toFixed(2)); setActiveInput('payAmount'); }}>💳 ÖDEME AL & İSKONTO</button>
+                                <button className="mobile-checkout-btn" onClick={() => openPay(remaining.toFixed(2))}>💳 ÖDEME AL & İSKONTO</button>
                             )
                         )}
                     </div>
@@ -789,11 +830,11 @@ const WaiterOrder = () => {
             )}
             {/* MOBİL ÖDEME (CHECKOUT) EKRANI */}
             {showCheckout && (
-                <div className="mobile-checkout-overlay">
+                <div className={`mobile-checkout-overlay${checkoutOpen ? ' open' : ''}`}>
                     <div className="mobile-checkout-content">
                         <div className="mc-header">
                             <h2>{tableId === 'fast' ? '💳 TAHSİLAT' : `💳 TAHSİLAT (Masa ${tableId})`}</h2>
-                            <button onClick={() => setShowCheckout(false)}>✕</button>
+                            <button onClick={() => closePay()}>✕</button>
                         </div>
 
                         <div className="mc-remaining-display">
@@ -804,7 +845,14 @@ const WaiterOrder = () => {
                         <div className="mc-products-scroll">
                             <p className="mc-subtitle">ÜRÜN SEÇEREK ÖDE (İsteğe Bağlı)</p>
                             {order?.OrderItems?.map(item => {
-                                if (item.status === 'Ödendi') return null; // Zaten ödenenleri gizle kalabalık yapmasın
+                                if (item.status === 'Ödendi') {
+                                    return (
+                                        <div key={item.id} className="mc-item-row paid-item">
+                                            <span className="paid-name">{item.quantity}x {item.Product?.name}</span>
+                                            <span className="badge-paid">ÖDENDİ</span>
+                                        </div>
+                                    );
+                                }
                                 const selQty = selectedQuantities[item.id] || 0;
                                 return (
                                     <div key={item.id} className={`mc-item-row ${selQty > 0 ? 'selected' : ''}`}>
@@ -825,27 +873,27 @@ const WaiterOrder = () => {
                         <div className="mc-payment-section">
 
                             {/* YENİ: İSKONTO ALANI */}
-                            <div style={{ display: 'flex', gap: '8px', marginBottom: '15px', background: '#1a1a1a', padding: '10px', borderRadius: '8px' }}>
-                                <div style={{ display: 'flex', gap: '4px' }}>
-                                    <button onClick={() => setDiscountType('amount')} style={{ padding: '8px 12px', background: discountType === 'amount' ? 'var(--accent)' : '#333', color: discountType === 'amount' ? 'var(--accent-ink)' : '#fff', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>₺</button>
-                                    <button onClick={() => setDiscountType('percent')} style={{ padding: '8px 12px', background: discountType === 'percent' ? 'var(--accent)' : '#333', color: discountType === 'percent' ? 'var(--accent-ink)' : '#fff', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>%</button>
+                            <div className="mc-discount">
+                                <div className="mc-discount-types">
+                                    <button type="button" className={discountType === 'amount' ? 'on' : ''} onClick={() => setDiscountType('amount')}>₺</button>
+                                    <button type="button" className={discountType === 'percent' ? 'on' : ''} onClick={() => setDiscountType('percent')}>%</button>
                                 </div>
                                 <input
                                     type="number"
+                                    className={`mc-discount-input${activeInput === 'discount' ? ' on' : ''}`}
                                     placeholder="İndirim..."
                                     value={discountValue}
                                     onChange={(e) => { setDiscountValue(e.target.value); setActiveInput('discount'); }}
                                     onFocus={() => setActiveInput('discount')}
-                                    style={{ flex: 1, background: '#000', color: '#fff', border: activeInput === 'discount' ? '1px solid var(--accent)' : '1px solid #333', borderRadius: '4px', padding: '8px', textAlign: 'center', fontSize: '16px' }}
                                 />
-                                <button onClick={handleApplyDiscount} style={{ background: '#e63946', color: '#fff', border: 'none', borderRadius: '4px', padding: '0 15px', fontWeight: 'bold' }}>DÜŞ</button>
+                                <button type="button" className="mc-discount-apply" onClick={handleApplyDiscount}>DÜŞ</button>
                             </div>
 
                             {/* Yapılan indirim varsa göster ve silme butonu koy */}
                             {parseFloat(order?.discount_amount || 0) > 0 && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', color: '#ffc107', fontSize: '14px', fontWeight: 'bold', padding: '0 5px' }}>
+                                <div className="mc-discount-applied">
                                     <span>Yapılan İskonto: -₺{parseFloat(order.discount_amount).toFixed(2)}</span>
-                                    <button onClick={handleRemoveDiscount} style={{ background: 'transparent', color: '#ff4444', border: 'none', fontSize: '18px' }}>✖</button>
+                                    <button type="button" onClick={handleRemoveDiscount} aria-label="İskontoyu kaldır">✖</button>
                                 </div>
                             )}
 

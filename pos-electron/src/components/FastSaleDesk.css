@@ -26,6 +26,15 @@
     background: #121212;
 }
 
+.fast-menu .category-slider {
+    flex: 0 0 auto;
+}
+
+.fast-menu .product-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
 .fast-sale-desk.stacked .fast-menu {
     flex: 1;
 }
@@ -216,6 +225,29 @@
     color: #e63946;
     font-weight: 800;
     cursor: pointer;
+}
+
+.fast-line.paid {
+    background: #080808;
+    border-style: dashed;
+    border-color: #222;
+    opacity: 0.6;
+}
+
+.fast-line.paid strong.struck {
+    color: #777;
+    text-decoration: line-through;
+}
+
+.badge-paid {
+    background: #1a1a1a;
+    color: #555;
+    border: 1px solid #333;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
 }
 
 .fast-receipt footer {

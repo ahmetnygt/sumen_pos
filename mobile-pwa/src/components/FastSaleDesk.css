@@ -218,6 +218,29 @@
     cursor: pointer;
 }
 
+.fast-line.paid {
+    background: #080808;
+    border-style: dashed;
+    border-color: #222;
+    opacity: 0.6;
+}
+
+.fast-line.paid strong.struck {
+    color: #777;
+    text-decoration: line-through;
+}
+
+.badge-paid {
+    background: #1a1a1a;
+    color: #555;
+    border: 1px solid #333;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
 .fast-receipt footer {
     border-top: 1px solid #222;
 }

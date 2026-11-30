@@ -108,6 +108,9 @@ const Order = () => {
 
   // --- KASA MODALI STATE'LERİ ---
   const [showCheckout, setShowCheckout] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const checkoutTimer = useRef(null);
+  const payGen = useRef(0);
   const [payAmount, setPayAmount] = useState('');
   const [discountType, setDiscountType] = useState('amount');
   const [discountValue, setDiscountValue] = useState('');
@@ -488,20 +491,56 @@ const Order = () => {
     else setPayAmount('');
   };
 
+  const openPay = (amount) => {
+    clearTimeout(checkoutTimer.current);
+    setPayAmount(amount);
+    setActiveInput('payAmount');
+    setShowCheckout(true);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setCheckoutOpen(true);
+      return;
+    }
+    setCheckoutOpen(false);
+    const gen = ++payGen.current;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (payGen.current === gen) setCheckoutOpen(true);
+    }));
+  };
+
+  const closePay = (after) => {
+    payGen.current += 1;
+    if (!showCheckout) return;
+    const finish = () => {
+      setCheckoutOpen(false);
+      setShowCheckout(false);
+      after?.();
+    };
+    if (!checkoutOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      clearTimeout(checkoutTimer.current);
+      finish();
+      return;
+    }
+    setCheckoutOpen(false);
+    clearTimeout(checkoutTimer.current);
+    checkoutTimer.current = setTimeout(finish, 360);
+  };
+
+  useEffect(() => () => clearTimeout(checkoutTimer.current), []);
+
   useEffect(() => {
     if (tableId === 'fast') return undefined;
     const onKey = (event) => {
       if (event.key !== 'Escape') return;
-      if (showCheckout) { setShowCheckout(false); return; }
+      if (showCheckout) { closePay(); return; }
       if (showModal) { closeOptions(); return; }
       if (stockWarn) { setStockWarn(null); return; }
       navigate('/dashboard');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tableId, showCheckout, showModal, stockWarn, navigate]);
+  }, [tableId, showCheckout, checkoutOpen, showModal, stockWarn, navigate]);
 
-  useNumpadKeys(showCheckout, {
+  useNumpadKeys(checkoutOpen, {
     onDigit: handleNumpad,
     onDot: () => handleNumpad('.'),
     onBackspace: handleNumpadBackspace,
@@ -541,7 +580,7 @@ const Order = () => {
       });
 
       if (res.data.isFullyPaid) {
-        setShowCheckout(false); navigate('/dashboard');
+        closePay(() => navigate('/dashboard'));
       } else {
         setPayAmount(''); setSelectedQuantities({}); fetchData();
       }
@@ -731,7 +770,7 @@ const Order = () => {
               order && remaining > 0 && order.OrderItems.length > 0 && (
                 <div style={{ display: 'flex', gap: '10px', marginTop: '15px' }}>
                   <button className="print-btn" onClick={handlePrintReceipt}>🖨️ YAZDIR</button>
-                  <button className="checkout-btn" onClick={() => { setShowCheckout(true); setPayAmount(remaining.toFixed(2)); setActiveInput('payAmount'); }}>💳 ÖDEME AL</button>
+                  <button className="checkout-btn" onClick={() => openPay(remaining.toFixed(2))}>💳 ÖDEME AL</button>
                 </div>
               )
             )}
@@ -768,12 +807,12 @@ const Order = () => {
       {/* --- KASA MODALI (3 SÜTUNLU YENİ MİMARİ) --- */}
       {
         showCheckout && (
-          <div className="checkout-modal-overlay">
+          <div className={`checkout-modal-overlay${checkoutOpen ? ' open' : ''}`}>
             <div className="checkout-modal-box">
 
               <div className="modal-header">
                 <h2>TAHSİLAT VE İSKONTO - MASA {tableId}</h2>
-                <button className="close-icon" onClick={() => setShowCheckout(false)}>✖</button>
+                <button className="close-icon" onClick={() => closePay()}>✖</button>
               </div>
 
               <div className="modal-body">
