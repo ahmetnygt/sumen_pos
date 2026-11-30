@@ -24,7 +24,10 @@ html, body, #root {
 }
 
 .login-header .brand-logo {
-    height: 64px;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: 64px;
     margin: 0 auto 6px;
 }
 

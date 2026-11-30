@@ -13,6 +13,7 @@ const OrderItem = sequelize.define('OrderItem', {
         type: DataTypes.JSON,
         allowNull: true
     },
+    note: { type: DataTypes.STRING(200), allowNull: true, defaultValue: '' },
     price: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
     status: { type: DataTypes.ENUM('Siparişte', 'Hazır', 'Ödendi', 'İptal'), defaultValue: 'Siparişte' },
     served_at: { type: DataTypes.DATE, allowNull: true },

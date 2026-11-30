@@ -15,10 +15,9 @@ body {
 .dashboard-header {
     background: #111;
     border-bottom: 1px solid #222;
-    padding: 15px 20px;
+    padding: 10px 16px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
 }
 
 .header-left h2 {
@@ -28,15 +27,10 @@ body {
     font-weight: 900;
 }
 
-.waiter-badge {
-    font-size: 11px;
-    color: #aaa;
-    background: #222;
-    padding: 4px 8px;
-    border-radius: 4px;
-    display: inline-block;
-    margin-top: 5px;
-    font-weight: 600;
+.header-left {
+    display: flex;
+    align-items: center;
+    min-width: 0;
 }
 
 .logout-btn {
@@ -54,6 +48,58 @@ body {
     flex: 1;
     overflow-y: auto;
     padding: 15px;
+}
+
+.move-bar {
+  animation: move-bar-in 220ms ease;
+}
+
+@keyframes move-bar-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.dashboard-content.selecting .table-card {
+  animation: table-select-in 220ms ease;
+}
+
+@keyframes table-select-in {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+.move-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 12px;
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    background: #141414;
+    color: #fff;
+    font-weight: 800;
+}
+
+.move-bar span {
+    flex: 1;
+}
+
+.move-bar em {
+    color: #ff8a80;
+    font-style: normal;
+    font-size: 13px;
+}
+
+.move-bar button {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-weight: 800;
+    cursor: pointer;
 }
 
 /* Mobilde ekran boyutuna göre otomatik 3 veya 4 sütun yapar */
@@ -85,18 +131,19 @@ body {
     height: 44px;
     flex-direction: row;
     gap: 10px;
-    background: linear-gradient(135deg, #e74c3c, #c0392b);
-    border-color: #ff7979;
+    background: #111;
+    border-color: #333;
 }
 
 .fast-sale-card .table-number {
     font-size: 14px;
     letter-spacing: 0.6px;
+    color: var(--accent);
 }
 
 .fast-sale-card .table-status {
     margin-top: 0;
-    color: #ffeaa7;
+    color: #888;
     letter-spacing: 0.4px;
 }
 
@@ -353,9 +400,21 @@ body {
 
 .header-row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
+}
+
+.menu-staff {
+    color: #eee;
+    font-size: 14px;
+    font-weight: 800;
+    padding: 2px 4px 12px;
+    border-bottom: 1px solid #2a2a2a;
+    margin-bottom: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .menu-btn {

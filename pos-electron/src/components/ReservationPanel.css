@@ -246,8 +246,48 @@
 }
 
 .res-form input:focus,
-.res-form select:focus {
+.res-form select:focus,
+.res-table-pick:hover,
+.res-table-pick:focus {
     outline: none;
+    border-color: var(--accent);
+}
+
+.res-table-pick {
+    background: #0c0c0c;
+    color: #fff;
+    border: 1px solid #2c2c2c;
+    border-radius: 8px;
+    padding: 11px 12px;
+    font: inherit;
+    font-size: 14px;
+    text-transform: none;
+    letter-spacing: 0;
+    text-align: left;
+    cursor: pointer;
+}
+
+.res-status-pick {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+}
+
+.res-status-pick button {
+    background: #0c0c0c;
+    color: #aaa;
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 8px 4px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.res-status-pick button.active {
+    color: var(--accent-ink);
+    background: var(--accent);
     border-color: var(--accent);
 }
 
@@ -333,6 +373,30 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+}
+
+.res-top-side {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.res-edit {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: transparent;
+    color: #aaa;
+    border: 1px solid #333;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.res-edit:hover {
+    color: var(--accent);
+    border-color: var(--accent);
 }
 
 .res-item time {

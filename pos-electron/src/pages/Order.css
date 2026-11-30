@@ -44,6 +44,24 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+}
+
+.receipt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.receipt-side {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    padding: 8px 10px;
+    border-radius: 4px;
+    font-weight: 700;
+    cursor: pointer;
 }
 
 .close-panel-btn {
@@ -68,6 +86,16 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-height: 0;
+}
+
+.receipt-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-right: 5px;
+    overscroll-behavior: contain;
 }
 
 .section-title {
@@ -100,12 +128,73 @@
     align-items: center;
 }
 
+.pending-swipe {
+    position: relative;
+    margin-bottom: 10px;
+    border-radius: 6px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    list-style: none;
+}
+
+.pending-swipe-hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+}
+
+.pending-swipe.right .pending-swipe-hint {
+    justify-content: flex-start;
+    background: color-mix(in srgb, var(--accent) 28%, #111);
+    color: var(--accent);
+}
+
+.pending-swipe.left .pending-swipe-hint {
+    justify-content: flex-end;
+    background: color-mix(in srgb, #e63946 34%, #111);
+    color: #ffb4b4;
+}
+
+.pending-swipe.armed.right .pending-swipe-hint {
+    background: var(--accent);
+    color: var(--accent-ink);
+}
+
+.pending-swipe.armed.left .pending-swipe-hint {
+    background: #e63946;
+    color: #fff;
+}
+
 .pending-item-row {
-    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    position: relative;
+    z-index: 1;
+    background: color-mix(in srgb, var(--accent) 8%, #101010);
     padding: 10px;
     border-radius: 6px;
     border: 1px solid #222;
-    margin-bottom: 10px;
+    margin-bottom: 0;
+    touch-action: none;
+    user-select: none;
+    transition: transform 160ms ease, border-color 160ms ease;
+}
+
+.pending-swipe.dragging .pending-item-row {
+    transition: none;
+}
+
+.pending-swipe.right .pending-item-row {
+    border-color: color-mix(in srgb, var(--accent) 70%, #222);
+}
+
+.pending-swipe.left .pending-item-row {
+    border-color: #e63946;
 }
 
 .paid-badge-small {
@@ -301,45 +390,61 @@
     gap: 12px;
     overflow-y: auto;
     align-content: flex-start;
+    align-items: start;
+    grid-auto-rows: max-content;
 }
 
 .prod-btn {
-    min-height: 176px;
+    width: 100%;
+    min-width: 0;
+    height: max-content;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    align-items: center;
+    align-items: stretch;
+    align-self: start;
     gap: 6px;
     background: #111;
     border: 1px solid #222;
     border-radius: 8px;
-    padding: 0 8px 10px;
+    padding: 0 0 10px;
     cursor: pointer;
     overflow: hidden;
 }
 
 .prod-btn .prod-visual {
-    width: calc(100% + 16px);
-    margin: 0 -8px 6px;
+    position: relative;
+    display: block;
+    width: 100%;
+    height: auto;
     aspect-ratio: 16 / 10;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    margin: 0 0 8px;
+    flex: none;
     overflow: hidden;
     background: #0c0c0c;
     border-radius: 7px 7px 0 0;
 }
 
+.prod-btn .prod-visual img.prod-mark,
+.prod-btn .prod-visual .menu-glyph {
+    position: absolute;
+    max-width: none;
+}
+
 .prod-btn .prod-visual img.prod-mark {
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
 }
 
 .prod-btn .prod-visual .menu-glyph {
+    top: 50%;
+    left: 50%;
     width: 52px;
     height: 52px;
+    transform: translate(-50%, -50%);
     color: var(--accent);
 }
 
@@ -352,7 +457,8 @@
     font-weight: 600;
     font-size: 13px;
     text-align: center;
-    margin-bottom: 6px;
+    margin-bottom: 2px;
+    padding: 0 10px;
     color: #eee;
 }
 
@@ -360,6 +466,15 @@
     color: var(--primary-color);
     font-size: 14px;
     font-weight: 800;
+    padding: 0 10px;
+}
+
+.prod-btn > span:not(.prod-visual) {
+    display: block;
+    max-width: 100%;
+    padding-left: 10px;
+    padding-right: 10px;
+    text-align: center;
 }
 
 /* --- ÜÇ SÜTUNLU KASA MODALI --- */

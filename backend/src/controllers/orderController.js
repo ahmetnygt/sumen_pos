@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const orderService = require('../services/orderService');
 const { SystemLog, Table } = require('../models');
 const { emitBranch } = require('../utils/realtime');
@@ -104,8 +105,9 @@ exports.cancelItems = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        if (lines.length) {
-            rememberCancels(req.user.branch_id, lines);
+        const kitchenLines = lines.filter(line => !line.fast);
+        if (kitchenLines.length) {
+            rememberCancels(req.user.branch_id, kitchenLines);
             emitBranch(req, 'updateKitchen');
         }
         res.status(200).json(result);
@@ -127,7 +129,7 @@ exports.cancelItem = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        if (line) {
+        if (line && !line.fast) {
             rememberCancels(req.user.branch_id, [line]);
             emitBranch(req, 'updateKitchen');
         }
@@ -179,6 +181,50 @@ exports.payOrder = async (req, res) => {
     } catch (error) { res.status(400).json({ message: error.message }); }
 };
 
+exports.moveTableOrder = async (req, res) => {
+    try {
+        const result = await orderService.moveOrder(req.params.tableId, req.body.targetTableId, req.user.branch_id);
+        await SystemLog.create({
+            branch_id: req.user.branch_id,
+            table_name: result.sourceName,
+            personnel: getPersonnelName(req.user),
+            message: `Hesap ${result.targetName} masasına taşındı.`,
+            status: 'Taşındı'
+        });
+        emitBranch(req, 'updateTables');
+        emitBranch(req, 'updateDashboard');
+        res.status(200).json(result);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
+exports.mergeTableOrders = async (req, res) => {
+    try {
+        const result = await orderService.mergeOrders(
+            req.params.tableId,
+            req.body.targetTableId,
+            req.body.mode,
+            req.user.branch_id,
+            req.user.id
+        );
+        const source = await Table.findOne({ where: { id: req.params.tableId, branch_id: req.user.branch_id } });
+        const other = await Table.findOne({ where: { id: req.body.targetTableId, branch_id: req.user.branch_id } });
+        await SystemLog.create({
+            branch_id: req.user.branch_id,
+            table_name: source?.name || 'Masa',
+            personnel: getPersonnelName(req.user),
+            message: `Hesap ${other?.name || 'masa'} ile birleştirildi.`,
+            status: 'Birleştirildi'
+        });
+        emitBranch(req, 'updateTables');
+        emitBranch(req, 'updateDashboard');
+        res.status(200).json(result);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
 exports.getLiveSummary = async (req, res) => {
     try {
         const recentLogs = await SystemLog.findAll({
@@ -214,7 +260,12 @@ exports.getKitchenOrders = async (req, res) => {
             include: [
                 { model: Product, attributes: ['id', 'name', 'instructions'] },
                 { model: User, attributes: ['name', 'surname'] }, // Garson bilgisi
-                { model: Order, include: [{ model: Table, attributes: ['name'] }] } // Masa ismi
+                {
+                    model: Order,
+                    required: true,
+                    where: { [Op.or]: [{ is_fast_sale: false }, { is_fast_sale: null }] },
+                    include: [{ model: Table, attributes: ['name'] }]
+                }
             ],
             order: [['id', 'ASC']]
         });
@@ -329,33 +380,94 @@ exports.getKitchenHistory = async (req, res) => {
     }
 };
 
-exports.handleFastSale = async (req, res) => {
+const FAST_TABLE = 'GEL-AL (Masasız)';
+
+exports.getFastSale = async (req, res) => {
     try {
-        const { items, isPaid, paymentMethod, confirmShortage } = req.body;
-        const order = await orderService.processFastSale(
+        const order = await orderService.getFastSale(req.user.branch_id, req.user.id);
+        res.status(200).json(order);
+    } catch (error) {
+        console.error('Hızlı satış alınamadı:', error);
+        res.status(500).json({ message: 'Adisyon alınamadı.' });
+    }
+};
+
+exports.addFastItems = async (req, res) => {
+    try {
+        const { items, confirmShortage } = req.body;
+        const order = await orderService.addFastItems(
             req.user.id,
             items,
-            isPaid,
-            paymentMethod,
             req.user.branch_id,
             req.user.company_id,
             confirmShortage === true
         );
-
         await SystemLog.create({
             branch_id: req.user.branch_id,
-            table_name: 'GEL-AL (Masasız)',
+            table_name: FAST_TABLE,
             personnel: getPersonnelName(req.user),
-            message: isPaid ? `${paymentMethod} Tahsil: ₺${order.total_amount}` : 'Gel-Al sipariş mutfağa atıldı.',
-            status: isPaid ? 'Kapatıldı' : 'Siparişte'
+            message: `${Array.isArray(items) ? items.length : 0} kalem sipariş girildi.`,
+            status: 'Siparişte'
         });
-
-        emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        if (!isPaid) emitBranch(req, 'updateKitchen');
-
-        res.status(200).json({ message: 'Hızlı satış fişek gibi işlendi', order });
+        res.status(200).json({ order });
     } catch (error) { sendOrderError(res, error); }
+};
+
+exports.discountFastSale = async (req, res) => {
+    try {
+        const { type, value } = req.body;
+        const result = await orderService.discountFastSale(type, value, req.user.branch_id, req.user.id);
+        await SystemLog.create({
+            branch_id: req.user.branch_id,
+            table_name: FAST_TABLE,
+            personnel: getPersonnelName(req.user),
+            message: `₺${Number(result.discount_amount).toFixed(2)} iskonto uygulandı.`,
+            status: 'İskonto'
+        });
+        emitBranch(req, 'updateDashboard');
+        res.status(200).json(result);
+    } catch (error) { res.status(400).json({ message: error.message }); }
+};
+
+exports.payFastSale = async (req, res) => {
+    try {
+        const { pay_amount, payment_method, paidItems } = req.body;
+        const result = await orderService.payFastSale(pay_amount, payment_method, req.user.branch_id, req.user.id, paidItems);
+        await SystemLog.create({
+            branch_id: req.user.branch_id,
+            table_name: FAST_TABLE,
+            personnel: getPersonnelName(req.user),
+            message: result.isFullyPaid ? 'HESAP KAPATILDI.' : `${payment_method} tahsil: ₺${Number(pay_amount).toFixed(2)}`,
+            status: result.isFullyPaid ? 'Kapatıldı' : 'Ödendi'
+        });
+        emitBranch(req, 'updateDashboard');
+        res.status(200).json(result);
+    } catch (error) { res.status(400).json({ message: error.message }); }
+};
+
+exports.decreaseFastItem = async (req, res) => {
+    try {
+        const result = await orderService.decreaseFastItem(req.params.itemId, req.user.branch_id, req.user.id);
+        await SystemLog.create({
+            branch_id: req.user.branch_id,
+            table_name: FAST_TABLE,
+            personnel: getPersonnelName(req.user),
+            message: `✕ 1x ${result.name} — ${Number(result.amount).toFixed(2)} ₺`,
+            status: 'İptal'
+        });
+        if (result.isFullyPaid) {
+            await SystemLog.create({
+                branch_id: req.user.branch_id,
+                table_name: FAST_TABLE,
+                personnel: getPersonnelName(req.user),
+                message: 'HESAP KAPATILDI.',
+                status: 'Kapatıldı'
+            });
+        }
+        emitBranch(req, 'updateDashboard');
+        res.status(200).json(result);
+    } catch (error) { res.status(400).json({ message: error.message }); }
 };
 
 function optionText(value) {

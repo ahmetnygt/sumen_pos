@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import api from '../services/api';
 import LiveDashboard from '../components/LiveDashboard';
@@ -7,18 +7,16 @@ import FloorPlan from '../components/FloorPlan';
 import ReservationSide from '../components/ReservationPanel';
 import { placeTables } from '../utils/tableLayout';
 import { holdingReservation, reservationLabel, todayKey } from '../utils/reservationWindow';
-import { MenuGlyph, ProductMark } from '../components/menuIcons';
-import StockWarn, { shortagesFor, stockShortages } from '../components/StockWarn';
+import TableBill, { TablePress } from '../components/TableBill';
+import TableMerge from '../components/TableMerge';
+import FastSaleDesk from '../components/FastSaleDesk';
 import BrandMark from '../components/BrandMark';
 import { readBrand } from '../utils/brand';
 import './Dashboard.css';
 
-function shortageText(rows) {
-    return (rows || []).map(row => row.name).filter(Boolean).join(', ');
-}
-
 const Dashboard = () => {
     const navigate = useNavigate();
+    const location = useLocation();
     const [user, setUser] = useState(null);
     const brand = readBrand();
     const [tables, setTables] = useState([]);
@@ -29,25 +27,20 @@ const Dashboard = () => {
         return Number.isInteger(stored) ? stored : null;
     });
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState('tables'); // 'tables' veya 'fast-sale'
-
-    // --- HIZLI SATIŞ İÇİN GEREKLİ STATELER ---
-    const [menu, setMenu] = useState([]);
-    const [availability, setAvailability] = useState({ products: {}, options: {} });
-    const busy = useRef(false);
-    const [activeCategoryId, setActiveCategoryId] = useState(null);
-    const [pendingItems, setPendingItems] = useState([]);
+    const [activeTab, setActiveTab] = useState('tables');
     const [liveStats, setLiveStats] = useState({ dailyRevenue: 0, activeTables: 0 });
     const [tableView, setTableView] = useState(() => localStorage.getItem('sumen-table-view') === 'plan' ? 'plan' : 'list');
     const [reservations, setReservations] = useState([]);
     const [sideView, setSideView] = useState('flow');
     const [tableWarn, setTableWarn] = useState(null);
-
-    // --- SEÇENEKLER POP-UP STATELERİ ---
-    const [showModal, setShowModal] = useState(false);
-    const [selectedProductForModal, setSelectedProductForModal] = useState(null);
-    const [activeOptions, setActiveOptions] = useState([]);
-    const [stockWarn, setStockWarn] = useState(null);
+    const [bill, setBill] = useState(null);
+    const [moveFrom, setMoveFrom] = useState(null);
+    const [moveNote, setMoveNote] = useState('');
+    const [mergeFrom, setMergeFrom] = useState(null);
+    const [mergeTarget, setMergeTarget] = useState(null);
+    const [mergeNote, setMergeNote] = useState('');
+    const [pickingTable, setPickingTable] = useState(false);
+    const [tableChoice, setTableChoice] = useState(null);
 
     useEffect(() => {
         const storedUser = localStorage.getItem('user');
@@ -55,6 +48,28 @@ const Dashboard = () => {
         setUser(JSON.parse(storedUser));
         fetchData();
     }, [navigate]);
+
+    useEffect(() => {
+        const moving = location.state?.moveFrom;
+        const merging = location.state?.mergeFrom;
+        if (!moving?.id && !merging?.id) return;
+        setPickingTable(false);
+        if (moving?.id) {
+            setMoveFrom(moving);
+            setMoveNote('');
+            setMergeFrom(null);
+            setMergeTarget(null);
+            setMergeNote('');
+        } else {
+            setMergeFrom(merging);
+            setMergeTarget(null);
+            setMergeNote('');
+            setMoveFrom(null);
+            setMoveNote('');
+        }
+        setActiveTab('tables');
+        navigate('/dashboard', { replace: true, state: null });
+    }, [location.state, navigate]);
 
     useEffect(() => {
         const token = localStorage.getItem('token');
@@ -66,12 +81,10 @@ const Dashboard = () => {
 
     const fetchData = async () => {
         try {
-            const [tableRes, decorRes, salonRes, menuRes, availRes, shiftRes, reservationRes] = await Promise.all([
+            const [tableRes, decorRes, salonRes, shiftRes, reservationRes] = await Promise.all([
                 api.get('/tables'),
                 api.get('/tables/decorations').catch(() => ({ data: [] })),
                 api.get('/tables/salons').catch(() => ({ data: [] })),
-                api.get('/menu'),
-                api.get('/menu/availability').catch(() => ({ data: { products: {}, options: {} } })),
                 api.get('/shifts/current').catch(() => ({ data: { revenue: 0 } })),
                 api.get('/reservations', { params: { date: todayKey() } }).catch(() => ({ data: [] }))
             ]);
@@ -79,10 +92,6 @@ const Dashboard = () => {
             setReservations(Array.isArray(reservationRes.data) ? reservationRes.data : []);
             setDecorations(Array.isArray(decorRes.data) ? decorRes.data : []);
             setSalons(Array.isArray(salonRes.data) ? salonRes.data : []);
-            setMenu(menuRes.data);
-            setAvailability(availRes.data || { products: {}, options: {} });
-            if (menuRes.data.length > 0 && !activeCategoryId) setActiveCategoryId(menuRes.data[0].id);
-
             const active = tableRes.data.filter(t => t.status === 'Dolu').length;
             setLiveStats({ activeTables: active, dailyRevenue: Number(shiftRes.data.revenue) || 0 });
         } catch (error) {
@@ -92,151 +101,10 @@ const Dashboard = () => {
         }
     };
 
-    // --- AKILLI SEPETE EKLEME MOTORU ---
-    const handleStageItem = (product, selectedOptions = [], allowShort = false) => {
-        const extraPrice = selectedOptions.reduce((sum, opt) => sum + parseFloat(opt.price_diff || 0), 0);
-        const basePrice = parseFloat(product.price || 0);
-        const finalUnitPrice = basePrice + extraPrice;
-
-        const optionsKey = selectedOptions.map(o => o.name).sort().join(',');
-        const uniqueId = `${product.id}-${optionsKey}`;
-
-        setPendingItems(prev => {
-            const existing = prev.find(item => item.uniqueId === uniqueId);
-            if (existing) {
-                    return prev.map(item =>
-                    item.uniqueId === uniqueId
-                        ? { ...item, quantity: item.quantity + 1, lineTotal: item.lineTotal + finalUnitPrice, allowShort: item.allowShort || allowShort }
-                        : item
-                );
-            }
-            return [...prev, {
-                ...product,
-                uniqueId,
-                quantity: 1,
-                lineTotal: finalUnitPrice,
-                basePrice: basePrice,
-                selectedOptions,
-                allowShort
-            }];
-        });
-    };
-
-    const stageOrWarn = (product, selectedOptions = []) => {
-        const rows = shortagesFor(availability, product, selectedOptions);
-        if (rows.length) {
-            setStockWarn({ product, selectedOptions, rows });
-            return;
-        }
-        handleStageItem(product, selectedOptions, false);
-    };
-
-    const acceptStockWarn = () => {
-        const warn = stockWarn;
-        setStockWarn(null);
-        if (!warn) return;
-        if (warn.sale) warn.sale();
-        else handleStageItem(warn.product, warn.selectedOptions, true);
-    };
-
-    // ÜRÜNE TIKLANINCA POP-UP'A YÖNLENDİR
-    const handleProductClick = (product) => {
-        if (product.ProductOptionGroups && product.ProductOptionGroups.length > 0) {
-            setSelectedProductForModal(product);
-            setActiveOptions([]);
-            setShowModal(true);
-        } else {
-            stageOrWarn(product, []);
-        }
-    };
-
-    // ZORUNLU / EKSTRA SEÇİM MANTIĞI
-    const handleOptionSelect = (group, opt) => {
-        if (group.type === 'secim') {
-            const groupOptionIds = group.ProductOptions.map(o => o.id);
-            const filtered = activeOptions.filter(o => !groupOptionIds.includes(o.id));
-            setActiveOptions([...filtered, opt]);
-        } else {
-            const exists = activeOptions.find(o => o.id === opt.id);
-            if (exists) {
-                setActiveOptions(activeOptions.filter(o => o.id !== opt.id));
-            } else {
-                setActiveOptions([...activeOptions, opt]);
-            }
-        }
-    };
-
-    // KİLİT MOTORU
-    const isSelectionValid = () => {
-        if (!selectedProductForModal) return false;
-        const mandatoryGroups = selectedProductForModal.ProductOptionGroups.filter(g => g.type === 'secim');
-        for (const group of mandatoryGroups) {
-            const hasSelection = group.ProductOptions.some(opt => activeOptions.some(a => a.id === opt.id));
-            if (!hasSelection) return false;
-        }
-        return true;
-    };
-
-    const confirmOptionsAndAdd = () => {
-        const product = selectedProductForModal;
-        const options = activeOptions;
-        setShowModal(false);
-        setSelectedProductForModal(null);
-        stageOrWarn(product, options);
-    };
-
-    const handleRemovePending = (uniqueId) => {
-        setPendingItems(prev => {
-            const existing = prev.find(item => item.uniqueId === uniqueId);
-            if (!existing) return prev;
-            if (existing.quantity > 1) {
-                const unit = existing.lineTotal / existing.quantity;
-                return prev.map(item =>
-                    item.uniqueId === uniqueId
-                        ? { ...item, quantity: item.quantity - 1, lineTotal: item.lineTotal - unit }
-                        : item
-                );
-            }
-            return prev.filter(item => item.uniqueId !== uniqueId);
-        });
-    };
-
-    const handleFastPay = async (method, forceShort = false) => {
-        if (pendingItems.length === 0 || busy.current) return;
-        busy.current = true;
-        try {
-            const items = pendingItems.map(item => ({
-                productId: item.id,
-                quantity: item.quantity,
-                optionIds: (item.selectedOptions || []).map(opt => opt.id)
-            }));
-            await api.post('/orders/fast-sale', {
-                items, isPaid: true, paymentMethod: method,
-                confirmShortage: forceShort || pendingItems.some(item => item.allowShort)
-            });
-            setPendingItems([]);
-            alert(`Tahsilat (${method}) Tamamlandı!`);
-            fetchData();
-        } catch (error) {
-            const shortages = stockShortages(error);
-            if (shortages) {
-                setStockWarn({ rows: shortages, sale: () => handleFastPay(method, true) });
-                return;
-            }
-            alert(error.response?.data?.message || 'Hata oluştu!');
-        }
-        finally { busy.current = false; }
-    };
-
     const handleLogout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         navigate('/');
-    };
-
-    const getActiveProducts = () => {
-        const category = menu.find(c => c.id === activeCategoryId);
-        return category ? (category.Products || []) : [];
     };
 
     const activeSalonId = salons.some(salon => salon.id === salonId) ? salonId : salons[0]?.id;
@@ -244,16 +112,69 @@ const Dashboard = () => {
         setSalonId(id);
         localStorage.setItem('sumen-salon-id', String(id));
     };
-    const pendingTotal = pendingItems.reduce((acc, item) => acc + (item.lineTotal || 0), 0);
     const salonTables = tables.filter(table => table.salon_id === activeSalonId);
     const salonDecor = decorations.filter(item => item.salon_id === activeSalonId);
+    const tableTaken = (table) => table.status !== 'Boş' || table.joined_table_id;
+
+    const placeMove = async (table) => {
+        try {
+            await api.post(`/orders/table/${moveFrom.id}/move`, { targetTableId: table.id });
+            setMoveFrom(null);
+            setMoveNote('');
+            fetchData();
+        } catch (error) {
+            setMoveNote(error.response?.data?.message || 'Masa taşınamadı.');
+        }
+    };
+
+    const finishTablePick = (choice) => {
+        setPickingTable(false);
+        setTableChoice({ ...choice, token: Date.now() });
+        setSideView('reservations');
+        setActiveTab('tables');
+    };
+
     const openTable = (table) => {
+        if (pickingTable) {
+            finishTablePick({ id: table.id, name: table.name });
+            return;
+        }
+        if (mergeFrom) {
+            if (table.id === mergeFrom.id) return;
+            setMergeTarget(table);
+            setMergeNote('');
+            return;
+        }
+        if (moveFrom) {
+            if (table.id === moveFrom.id) return;
+            if (tableTaken(table)) {
+                setMoveNote('Bu masa dolu.');
+                return;
+            }
+            const movingHold = holdingReservation(reservations, table);
+            if (movingHold) {
+                setTableWarn({ table, reservation: movingHold, move: true });
+                return;
+            }
+            placeMove(table);
+            return;
+        }
         const hold = holdingReservation(reservations, table);
         if (hold) {
             setTableWarn({ table, reservation: hold });
             return;
         }
         navigate(`/order/${table.id}`);
+    };
+
+    const peekTable = async (table, origin) => {
+        setBill({ table, origin: origin || null, order: null, loading: true, error: '' });
+        try {
+            const res = await api.get(`/orders/table/${table.id}`);
+            setBill(current => (current?.table?.id === table.id ? { ...current, table, order: res.data, loading: false, error: '' } : current));
+        } catch (error) {
+            setBill(current => (current?.table?.id === table.id ? { ...current, table, order: null, loading: false, error: 'Adisyon alınamadı.' } : current));
+        }
     };
 
     return (
@@ -266,7 +187,7 @@ const Dashboard = () => {
                         MASALAR
                     </button>
                     <button className={`tab-btn ${activeTab === 'fast-sale' ? 'active' : ''}`} onClick={() => setActiveTab('fast-sale')}>
-                        HIZLI SATIŞ / SELF
+                        HIZLI SATIŞ
                     </button>
                 </div>
 
@@ -287,7 +208,7 @@ const Dashboard = () => {
             <div className="dashboard-body-container">
                 {activeTab === 'tables' ? (
                     <>
-                        <main className={`dashboard-main ${tableView === 'plan' ? 'dashboard-main-plan' : ''}`}>
+                        <main className={`dashboard-main ${tableView === 'plan' ? 'dashboard-main-plan' : ''} ${moveFrom || mergeFrom || pickingTable ? 'selecting' : ''}`}>
                             {salons.length > 0 && (
                                 <div className="salon-tabs">
                                     {salons.map(salon => (
@@ -298,6 +219,27 @@ const Dashboard = () => {
                                             onClick={() => chooseSalon(salon.id)}
                                         >{salon.name}</button>
                                     ))}
+                                </div>
+                            )}
+                            {moveFrom && (
+                                <div className="move-bar">
+                                    <span>{moveFrom.name} nereye taşınsın?</span>
+                                    {moveNote && <em>{moveNote}</em>}
+                                    <button type="button" onClick={() => { setMoveFrom(null); setMoveNote(''); }}>Vazgeç</button>
+                                </div>
+                            )}
+                            {mergeFrom && !mergeTarget && (
+                                <div className="move-bar">
+                                    <span>{mergeFrom.name} ile hangisi birleşsin?</span>
+                                    {mergeNote && <em>{mergeNote}</em>}
+                                    <button type="button" onClick={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); }}>Vazgeç</button>
+                                </div>
+                            )}
+                            {pickingTable && (
+                                <div className="move-bar">
+                                    <span>Rezervasyon için masa seçin</span>
+                                    <button type="button" onClick={() => finishTablePick({ id: null, name: '' })}>Masasız</button>
+                                    <button type="button" onClick={() => finishTablePick({ keep: true })}>Vazgeç</button>
                                 </div>
                             )}
                             <div className="table-view-switch">
@@ -311,10 +253,10 @@ const Dashboard = () => {
                                             const hold = holdingReservation(reservations, table);
                                             const tone = table.status !== 'Boş' ? 'table-danger' : hold ? 'table-reserved' : 'table-success';
                                             return (
-                                                <div key={table.id} className={`table-card ${tone}`} onClick={() => openTable(table)}>
+                                                <TablePress key={table.id} className={`table-card ${tone}`} onOpen={() => openTable(table)} onPeek={(origin) => peekTable(table, origin)}>
                                                     <h3>{table.name}</h3>
                                                     <p className={hold ? 'table-hold' : ''}>{hold ? reservationLabel(hold) : table.status}</p>
-                                                </div>
+                                                </TablePress>
                                             );
                                         })}
                                     </div>
@@ -326,6 +268,7 @@ const Dashboard = () => {
                                         }))}
                                         decorations={salonDecor}
                                         onOpen={openTable}
+                                        onPeek={peekTable}
                                     />
                                 )}
                             </div>
@@ -333,150 +276,73 @@ const Dashboard = () => {
                         <aside className="dashboard-sidebar">
                             <LiveDashboard view={sideView} onView={setSideView}>
                                 <ReservationSide
-                                    tables={tables}
+                                    tableChoice={tableChoice}
+                                    onPickTable={() => {
+                                        setMoveFrom(null);
+                                        setMoveNote('');
+                                        setMergeFrom(null);
+                                        setMergeTarget(null);
+                                        setMergeNote('');
+                                        setPickingTable(true);
+                                        setActiveTab('tables');
+                                    }}
                                     onChanged={fetchData}
-                                    onArrive={(row) => navigate(`/order/${row.table_id}`)}
+                                    onArrive={(row) => { if (row.table_id) navigate(`/order/${row.table_id}`); }}
                                 />
                             </LiveDashboard>
                         </aside>
                     </>
                 ) : (
-                    <div className="fast-sale-tab-content">
-                        <div className="menu-panel">
-                            <div className="category-slider">
-                                {menu.map(cat => (
-                                    <button key={cat.id} type="button" className={`cat-btn ${activeCategoryId === cat.id ? 'active' : ''}`} onClick={() => setActiveCategoryId(cat.id)}>
-                                        <MenuGlyph name={cat.icon} />
-                                        {cat.name}
-                                    </button>
-                                ))}
-                            </div>
-                            <div className="product-grid">
-                                {getActiveProducts().map(prod => (
-                                    <button key={prod.id} type="button" className="prod-btn" onClick={() => handleProductClick(prod)}>
-                                        <span className="prod-visual">
-                                            <ProductMark photo={prod.photo} icon={menu.find(cat => cat.id === activeCategoryId)?.icon} />
-                                        </span>
-                                        <span className="prod-name">{prod.name}</span>
-                                        <span className="prod-price">₺{parseFloat(prod.price).toFixed(2)}</span>
-                                        {shortageText(availability.products?.[prod.id]) && (
-                                            <span className="prod-stock">Stok yok: {shortageText(availability.products[prod.id])}</span>
-                                        )}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-
-                        <div className="receipt-panel">
-                            <div className="receipt-header">
-                                <h2>HIZLI SATIŞ</h2>
-                            </div>
-                            <div className="receipt-body">
-                                <div className="receipt-scroll">
-                                    {pendingItems.length === 0 ? (
-                                        <p className="fast-empty">Sepet boş.</p>
-                                    ) : (
-                                        <>
-                                            <h3 className="section-title new-items-title">YENİ EKLENENLER</h3>
-                                            <ul className="order-list">
-                                                {pendingItems.map(item => (
-                                                    <li key={item.uniqueId} className="order-item-row pending-item-row">
-                                                        <div className="item-details">
-                                                            <span className="item-name-text">
-                                                                <span className="item-qty-badge">{item.quantity}x</span>
-                                                                {item.name}
-                                                            </span>
-                                                            {item.selectedOptions && item.selectedOptions.length > 0 && (
-                                                                <span className="item-options-text">↳ + {item.selectedOptions.map(o => o.name).join(', ')}</span>
-                                                            )}
-                                                        </div>
-                                                        <div className="item-price-action">
-                                                            <span className="item-price-val">₺{item.lineTotal.toFixed(2)}</span>
-                                                            <button type="button" className="minus-btn" onClick={() => handleRemovePending(item.uniqueId)}>-</button>
-                                                        </div>
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </>
-                                    )}
-                                </div>
-                                <div className="receipt-footer">
-                                    <div className="summary-row total-row">
-                                        <span>KALAN:</span>
-                                        <span className="fast-remain">₺{pendingTotal.toFixed(2)}</span>
-                                    </div>
-                                    {pendingItems.length > 0 && (
-                                        <div className="fast-pay-row">
-                                            <button type="button" className="cash" onClick={() => handleFastPay('Nakit')}>NAKİT</button>
-                                            <button type="button" className="card" onClick={() => handleFastPay('Kredi Kartı')}>KART</button>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <FastSaleDesk />
                 )}
             </div>
-
-            {/* SEÇENEKLER POP-UP MİMARİSİ */}
-            {showModal && selectedProductForModal && (
-                <div className="fast-modal-overlay">
-                    <div className="fast-modal-content">
-                        <div className="fast-modal-header">
-                            <h3>{selectedProductForModal.name}</h3>
-                            <p>Lütfen tercihlerinizi belirleyin</p>
-                        </div>
-                        <div className="fast-options-scroll">
-                            {selectedProductForModal.ProductOptionGroups.map(group => (
-                                <div key={group.id} className="option-group-section">
-                                    <h4 className={group.type === 'secim' ? 'required' : 'optional'}>
-                                        <span>{group.name.toUpperCase()}</span>
-                                        <span>{group.type === 'secim' ? 'ZORUNLU (1 Seçim)' : 'İSTEĞE BAĞLI'}</span>
-                                    </h4>
-                                    <div className="options-grid">
-                                        {group.ProductOptions.map(opt => {
-                                            const isSelected = activeOptions.some(o => o.id === opt.id);
-                                            const tone = group.type === 'secim' ? 'required' : 'optional';
-                                            return (
-                                                <button
-                                                    key={opt.id}
-                                                    type="button"
-                                                    className={`option-btn ${isSelected ? `selected ${tone}` : ''}`}
-                                                    onClick={() => handleOptionSelect(group, opt)}
-                                                >
-                                                    <span>{opt.name}{shortageText(availability.options?.[opt.id]) ? ` · Stok yok: ${shortageText(availability.options[opt.id])}` : ''}</span>
-                                                    <span className="option-price">{parseFloat(opt.price_diff) > 0 ? `+₺${opt.price_diff}` : '₺0.00'}</span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                        <div className="fast-modal-actions">
-                            <button type="button" className="cancel-btn" onClick={() => setShowModal(false)}>İptal</button>
-                            <button
-                                type="button"
-                                className="confirm-btn"
-                                onClick={confirmOptionsAndAdd}
-                                disabled={!isSelectionValid()}
-                            >
-                                {isSelectionValid() ? 'Siparişe Ekle' : 'Seçimleri Tamamlayın'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
+            <TableBill
+                bill={bill}
+                onClose={() => setBill(null)}
+                onMove={(table) => {
+                    setBill(null);
+                    setPickingTable(false);
+                    setMergeFrom(null);
+                    setMergeTarget(null);
+                    setMergeNote('');
+                    setMoveFrom({ id: table.id, name: table.name });
+                    setMoveNote('');
+                    setActiveTab('tables');
+                }}
+                onMerge={(table) => {
+                    setBill(null);
+                    setPickingTable(false);
+                    setMoveFrom(null);
+                    setMoveNote('');
+                    setMergeFrom({ id: table.id, name: table.name });
+                    setMergeTarget(null);
+                    setMergeNote('');
+                    setActiveTab('tables');
+                }}
+            />
+            {mergeFrom && mergeTarget && (
+                <TableMerge
+                    source={mergeFrom}
+                    picked={mergeTarget}
+                    onClose={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); }}
+                    onBack={() => setMergeTarget(null)}
+                    onDone={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); fetchData(); }}
+                />
             )}
-
-            <StockWarn warn={stockWarn} onCancel={() => setStockWarn(null)} onConfirm={acceptStockWarn} />
             {tableWarn && (
                 <div className="res-modal" onClick={() => setTableWarn(null)}>
                     <div className="res-card res-warn" onClick={(event) => event.stopPropagation()}>
                         <h3>{reservationLabel(tableWarn.reservation)} için ayrılmış.</h3>
-                        <p>Masa yine de açılsın mı?</p>
+                        <p>{tableWarn.move ? 'Hesap yine de bu masaya taşınsın mı?' : 'Masa yine de açılsın mı?'}</p>
                         <div className="res-form-actions">
                             <button type="button" className="res-ghost" onClick={() => setTableWarn(null)}>Vazgeç</button>
-                            <button type="button" className="res-add" onClick={() => { const id = tableWarn.table.id; setTableWarn(null); navigate(`/order/${id}`); }}>Aç</button>
+                            <button type="button" className="res-add" onClick={() => {
+                                const table = tableWarn.table;
+                                const moving = tableWarn.move;
+                                setTableWarn(null);
+                                if (moving) placeMove(table);
+                                else navigate(`/order/${table.id}`);
+                            }}>{tableWarn.move ? 'Taşı' : 'Aç'}</button>
                         </div>
                     </div>
                 </div>

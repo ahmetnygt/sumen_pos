@@ -98,7 +98,8 @@ async function resolveLine(companyId, rawItem, transaction) {
         }))
         .sort((a, b) => a.id - b.id);
     const unitPrice = roundMoney(roundMoney(product.price) + selectedOptions.reduce((sum, opt) => sum + opt.price_diff, 0));
-    return { product, quantity, selectedOptions, unitPrice };
+    const note = String(rawItem.note || '').trim().slice(0, 200);
+    return { product, quantity, selectedOptions, unitPrice, note };
 }
 
 async function recipeDeltas(lines, transaction) {
@@ -168,7 +169,8 @@ async function appendResolvedLines(order, userId, branchId, lines, transaction) 
             transaction
         });
         const wantedKey = optionKey(line.selectedOptions);
-        const sameItem = existingItems.find(item => optionKey(item.selected_options) === wantedKey);
+        const note = String(line.note || '').trim();
+        const sameItem = existingItems.find(item => optionKey(item.selected_options) === wantedKey && String(item.note || '').trim() === note);
         if (sameItem) {
             await sameItem.increment('quantity', { by: line.quantity, transaction });
         } else {
@@ -180,6 +182,7 @@ async function appendResolvedLines(order, userId, branchId, lines, transaction) 
                 price: line.unitPrice,
                 quantity: line.quantity,
                 status: 'Siparişte',
+                note,
                 selected_options: line.selectedOptions.length ? line.selectedOptions : null
             }, { transaction });
         }
@@ -188,11 +191,88 @@ async function appendResolvedLines(order, userId, branchId, lines, transaction) 
     await order.increment('total_amount', { by: added, transaction });
 }
 
+async function findSeat(tableId, branchId, transaction) {
+    const id = parseInt(tableId, 10);
+    if (!Number.isInteger(id)) return null;
+    return Table.findOne({ where: { id, branch_id: branchId }, transaction });
+}
+
+async function findOpenOrder(tableId, branchId, transaction, lock) {
+    const seat = await findSeat(tableId, branchId, transaction);
+    if (!seat) return null;
+    const homeId = seat.joined_table_id || seat.id;
+    return Order.findOne({
+        where: { table_id: homeId, branch_id: branchId, status: 'Açık' },
+        transaction,
+        lock: lock && transaction ? transaction.LOCK.UPDATE : undefined
+    });
+}
+
+async function releaseGroup(ownerId, branchId, transaction) {
+    if (!ownerId) return;
+    await Table.update(
+        { status: 'Boş', joined_table_id: null },
+        { where: { id: ownerId, branch_id: branchId }, transaction }
+    );
+    await Table.update(
+        { status: 'Boş', joined_table_id: null },
+        { where: { joined_table_id: ownerId, branch_id: branchId }, transaction }
+    );
+}
+
+async function pointGroupAt(oldHomeId, newHomeId, branchId, transaction) {
+    if (!oldHomeId || oldHomeId === newHomeId) return;
+    await Table.update(
+        { joined_table_id: newHomeId, status: 'Dolu' },
+        {
+            where: {
+                branch_id: branchId,
+                id: { [Op.ne]: newHomeId },
+                [Op.or]: [{ id: oldHomeId }, { joined_table_id: oldHomeId }]
+            },
+            transaction
+        }
+    );
+}
+
+async function occupyHome(tableId, branchId, transaction) {
+    await Table.update(
+        { status: 'Dolu', joined_table_id: null },
+        { where: { id: tableId, branch_id: branchId }, transaction }
+    );
+}
+
+async function absorbOrder(donor, survivor, transaction) {
+    if (!donor || !survivor || donor.id === survivor.id) return null;
+    const donorHome = donor.table_id;
+    await OrderItem.update({ order_id: survivor.id }, { where: { order_id: donor.id }, transaction });
+    await OrderPayment.update({ order_id: survivor.id }, { where: { order_id: donor.id }, transaction });
+    const total = roundMoney(parseFloat(survivor.total_amount || 0) + parseFloat(donor.total_amount || 0));
+    const paid = roundMoney(parseFloat(survivor.paid_amount || 0) + parseFloat(donor.paid_amount || 0));
+    let discount = roundMoney(parseFloat(survivor.discount_amount || 0) + parseFloat(donor.discount_amount || 0));
+    const unpaid = roundMoney(Math.max(0, total - paid));
+    if (discount > unpaid) discount = unpaid;
+    await survivor.update({ total_amount: total, paid_amount: paid, discount_amount: discount }, { transaction });
+    await donor.destroy({ transaction });
+    return donorHome;
+}
+
+async function claimHome(order, homeTable, branchId, transaction) {
+    const oldHome = order.table_id;
+    if (oldHome === homeTable.id) {
+        await occupyHome(homeTable.id, branchId, transaction);
+        return;
+    }
+    await order.update({ table_id: homeTable.id }, { transaction });
+    await pointGroupAt(oldHome, homeTable.id, branchId, transaction);
+    await occupyHome(homeTable.id, branchId, transaction);
+}
+
 exports.getActiveOrder = async (tableId, branchId) => {
-    const table = await Table.findOne({ where: { id: tableId, branch_id: branchId } });
+    const table = await findSeat(tableId, branchId);
     if (!table) return null;
     const order = await Order.findOne({
-        where: { table_id: tableId, branch_id: branchId, status: 'Açık' },
+        where: { table_id: table.joined_table_id || table.id, branch_id: branchId, status: 'Açık' },
         include: [{ model: OrderItem, include: [Product] }]
     });
     if (!order) {
@@ -213,22 +293,23 @@ async function writeTableItems(tableId, userId, items, branchId, companyId, conf
     if (!Array.isArray(items) || items.length === 0) throw new Error('Sipariş kalemi yok.');
     const t = await sequelize.transaction();
     try {
+        const seat = await findSeat(tableId, branchId, t);
+        if (!seat) throw new Error('Masa bu şubeye ait değil.');
+        const homeId = seat.joined_table_id || seat.id;
         let order = await Order.findOne({
-            where: { table_id: tableId, branch_id: branchId, status: 'Açık' },
+            where: { table_id: homeId, branch_id: branchId, status: 'Açık' },
             transaction: t,
             lock: t.LOCK.UPDATE
         });
         if (!order) {
-            const table = await Table.findOne({ where: { id: tableId, branch_id: branchId }, transaction: t });
-            if (!table) throw new Error('Masa bu şubeye ait değil.');
             order = await Order.create({
-                table_id: tableId,
+                table_id: homeId,
                 branch_id: branchId,
                 user_id: userId,
                 status: 'Açık',
                 total_amount: 0
             }, { transaction: t });
-            await Table.update({ status: 'Dolu' }, { where: { id: tableId, branch_id: branchId }, transaction: t });
+            await Table.update({ status: 'Dolu' }, { where: { id: homeId, branch_id: branchId }, transaction: t });
         }
 
         const lines = [];
@@ -305,12 +386,12 @@ async function cancelOne(itemId, branchId, t) {
 
         await item.destroy({ transaction: t });
 
-        let tableName = 'GEL-AL';
-        if (order.table_id) {
+        const isFast = Boolean(order.is_fast_sale);
+        let tableName = isFast ? 'GEL-AL (Masasız)' : 'GEL-AL';
+        if (!isFast && order.table_id) {
             const table = await Table.findOne({ where: { id: order.table_id, branch_id: branchId }, transaction: t });
             tableName = table?.name || 'Masa';
         }
-        const isFast = Boolean(order.is_fast_sale);
         const cancelled = {
             id: item.id,
             name: item.Product?.name || 'Ürün',
@@ -319,6 +400,7 @@ async function cancelOne(itemId, branchId, t) {
             amount: itemTotal,
             tableName,
             place: isFast ? 'Hızlı satış' : tableName,
+            fast: isFast,
             groupKey: isFast ? `fast-${order.id}` : String(order.table_id),
             created_at: item.created_at || item.createdAt || null
         };
@@ -328,7 +410,7 @@ async function cancelOne(itemId, branchId, t) {
         if (remainingItems === 0 && paid <= MONEY_TOLERANCE) {
             patch.status = 'İptal';
             patch.discount_amount = 0;
-            await Table.update({ status: 'Boş' }, { where: { id: order.table_id, branch_id: branchId }, transaction: t });
+            await releaseGroup(order.table_id, branchId, t);
         }
         await order.update(patch, { transaction: t });
         return { message: 'Ürün iptal edildi, stoklar iade edildi.', cancelled };
@@ -366,7 +448,7 @@ exports.cancelOrderItems = async (itemIds, branchId) => {
 
 // YENİ: İNDİRİM UYGULAMA (Yüzde veya Direkt Para)
 exports.applyDiscount = async (tableId, type, value, branchId) => {
-    const order = await Order.findOne({ where: { table_id: tableId, branch_id: branchId, status: 'Açık' } });
+    const order = await findOpenOrder(tableId, branchId);
     if (!order) throw new Error('Açık adisyon yok.');
 
     const total = roundMoney(order.total_amount);
@@ -406,11 +488,7 @@ exports.processPayment = async (tableId, payAmount, paymentMethod, paidItems = [
 
     try {
         // 1. Masadaki açık siparişi bul
-        const order = await Order.findOne({
-            where: { table_id: tableId, branch_id: branchId, status: 'Açık' },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
+        const order = await findOpenOrder(tableId, branchId, t, true);
 
         if (!order) throw new Error('Bu masada açık hesap bulunamadı.');
 
@@ -476,7 +554,7 @@ exports.processPayment = async (tableId, payAmount, paymentMethod, paidItems = [
                 payment_method: methodToSave
             }, { transaction: t });
 
-            await Table.update({ status: 'Boş' }, { where: { id: tableId, branch_id: branchId }, transaction: t });
+            await releaseGroup(order.table_id, branchId, t);
             await OrderItem.update(
                 { status: 'Ödendi' },
                 { where: { order_id: order.id, status: { [Op.in]: PAYABLE_STATUSES } }, transaction: t }
@@ -500,54 +578,406 @@ exports.processPayment = async (tableId, payAmount, paymentMethod, paidItems = [
     }
 };
 
-// GEL-AL VE HIZLI SATIŞ MOTORU
-exports.processFastSale = async (userId, items, isPaid, paymentMethod, branchId, companyId, confirmShortage = false) => {
+function emptyFastTicket() {
+    return {
+        OrderItems: [],
+        total_amount: 0,
+        paid_amount: 0,
+        discount_amount: 0,
+        is_fast_sale: true,
+        table_name: 'Hızlı satış'
+    };
+}
+
+function findOpenFast(branchId, userId, transaction, lock) {
+    return Order.findOne({
+        where: { branch_id: branchId, user_id: userId, status: 'Açık', is_fast_sale: true },
+        order: [['id', 'ASC']],
+        transaction,
+        lock: lock && transaction ? transaction.LOCK.UPDATE : undefined
+    });
+}
+
+async function presentFast(order, transaction) {
+    if (!order || order.status !== 'Açık') return emptyFastTicket();
+    const full = await Order.findByPk(order.id, {
+        include: [{ model: OrderItem, include: [Product] }],
+        transaction
+    });
+    if (!full || full.status !== 'Açık') return emptyFastTicket();
+    const payload = full.toJSON();
+    payload.table_name = 'Hızlı satış';
+    return payload;
+}
+
+async function refundUnit(item, branchId, transaction) {
+    const baseRecipes = await Recipe.findAll({
+        where: { product_id: item.product_id, option_id: null },
+        transaction
+    });
+    for (const recipe of baseRecipes) {
+        await incrementStock(branchId, recipe.ingredient_id, parseFloat(recipe.amount_used), transaction);
+    }
+    for (const opt of parseStoredOptions(item.selected_options)) {
+        const optRecipes = await Recipe.findAll({ where: { option_id: opt.id }, transaction });
+        for (const recipe of optRecipes) {
+            await incrementStock(branchId, recipe.ingredient_id, parseFloat(recipe.amount_used), transaction);
+        }
+    }
+}
+
+function discountAmountFor(order, type, value) {
+    const total = roundMoney(order.total_amount);
+    const paid = roundMoney(order.paid_amount || 0);
+    const base = roundMoney(Math.max(0, total - paid));
+    const raw = parseFloat(value);
+    if (!Number.isFinite(raw)) throw new Error('Geçerli bir iskonto değeri girin.');
+    let discountAmt = 0;
+    if (type === 'percent') {
+        if (raw < 0 || raw > 100) throw new Error('İskonto yüzdesi 0 ile 100 arasında olmalıdır.');
+        discountAmt = roundMoney(base * (raw / 100));
+    } else if (type === 'amount') {
+        if (raw < 0) throw new Error('İskonto tutarı negatif olamaz.');
+        discountAmt = roundMoney(raw);
+    } else {
+        throw new Error('Geçersiz iskonto tipi.');
+    }
+    if (discountAmt > base + MONEY_TOLERANCE) {
+        throw new Error('İskonto tutarı ödenmemiş tutardan büyük olamaz.');
+    }
+    if (discountAmt > base) discountAmt = base;
+    return discountAmt;
+}
+
+exports.getFastSale = async (branchId, userId) => presentFast(await findOpenFast(branchId, userId));
+
+exports.addFastItems = async (userId, items, branchId, companyId, confirmShortage = false) => {
     if (!Array.isArray(items) || items.length === 0) throw new Error('Sipariş kalemi yok.');
     const t = await sequelize.transaction();
     try {
+        let order = await findOpenFast(branchId, userId, t, true);
+        if (!order) {
+            order = await Order.create({
+                table_id: null,
+                branch_id: branchId,
+                user_id: userId,
+                status: 'Açık',
+                total_amount: 0,
+                paid_amount: 0,
+                discount_amount: 0,
+                is_fast_sale: true
+            }, { transaction: t });
+        }
         const lines = [];
         for (const item of items) lines.push(await resolveLine(companyId, item, t));
         await applyStockDeltas(branchId, await recipeDeltas(lines, t), confirmShortage, t);
-
-        const order = await Order.create({
-            table_id: null,
-            branch_id: branchId,
-            user_id: userId,
-            status: isPaid ? 'Ödendi' : 'Açık',
-            total_amount: 0,
-            paid_amount: 0,
-            discount_amount: 0,
-            is_fast_sale: true,
-            payment_method: isPaid ? (paymentMethod || 'Nakit') : null
-        }, { transaction: t });
-
-        let totalAmount = 0;
-        for (const line of lines) {
-            const lineTotal = roundMoney(line.unitPrice * line.quantity);
-            totalAmount = roundMoney(totalAmount + lineTotal);
-            await OrderItem.create({
-                order_id: order.id,
-                branch_id: branchId,
-                user_id: userId,
-                product_id: line.product.id,
-                price: line.unitPrice,
-                quantity: line.quantity,
-                status: isPaid ? 'Ödendi' : 'Siparişte',
-                selected_options: line.selectedOptions.length ? line.selectedOptions : null
-            }, { transaction: t });
-        }
-
-        order.total_amount = totalAmount;
-        if (isPaid) {
-            order.paid_amount = totalAmount;
-            await recordPayment(order.id, branchId, totalAmount, paymentMethod || 'Nakit', userId, t);
-        }
-        await order.save({ transaction: t });
+        await appendResolvedLines(order, userId, branchId, lines, t);
+        const payload = await presentFast(order, t);
         await t.commit();
-        return order;
+        return payload;
     } catch (error) {
         await t.rollback();
         if (error.code === 'STOCK_SHORT') throw error;
+        throw error;
+    }
+};
+
+exports.discountFastSale = async (type, value, branchId, userId) => {
+    const t = await sequelize.transaction();
+    try {
+        const order = await findOpenFast(branchId, userId, t, true);
+        if (!order) throw new Error('Açık adisyon yok.');
+        const discountAmt = discountAmountFor(order, type, value);
+        await order.update({ discount_amount: discountAmt }, { transaction: t });
+        const payload = await presentFast(order, t);
+        await t.commit();
+        return {
+            message: discountAmt === 0 ? 'İskonto silindi.' : 'İndirim uygulandı.',
+            discount_amount: discountAmt,
+            order: payload
+        };
+    } catch (error) {
+        await t.rollback();
+        throw error;
+    }
+};
+
+exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidItems = []) => {
+    const t = await sequelize.transaction();
+    try {
+        const order = await findOpenFast(branchId, userId, t, true);
+        if (!order) throw new Error('Açık adisyon yok.');
+        const amountToPay = roundMoney(payAmount);
+        const total = roundMoney(order.total_amount);
+        const discount = roundMoney(order.discount_amount || 0);
+        const currentPaid = roundMoney(order.paid_amount || 0);
+        const netDue = roundMoney(Math.max(0, total - discount));
+        const remaining = roundMoney(Math.max(0, netDue - currentPaid));
+
+        if (!Number.isFinite(amountToPay) || amountToPay < 0) throw new Error('Geçerli bir tutar girin.');
+        if (amountToPay > remaining + MONEY_TOLERANCE) {
+            throw new Error(`Kalan tutardan (${remaining.toFixed(2)} ₺) fazla para çekemezsin!`);
+        }
+        if (amountToPay <= MONEY_TOLERANCE && remaining > MONEY_TOLERANCE) {
+            throw new Error('Kalan varken sıfır tutarlı ödeme alınamaz.');
+        }
+
+        if (paidItems && paidItems.length > 0) {
+            for (const pItem of paidItems) {
+                const qty = parseInt(pItem.qty, 10);
+                const orderItem = await OrderItem.findOne({
+                    where: { id: pItem.id, order_id: order.id, status: { [Op.in]: PAYABLE_STATUSES } },
+                    transaction: t
+                });
+                if (!orderItem || !Number.isInteger(qty) || qty <= 0 || qty > orderItem.quantity) {
+                    throw new Error('Ödeme adedi satır miktarından büyük olamaz.');
+                }
+                if (orderItem.quantity === qty) {
+                    await orderItem.update({ status: 'Ödendi' }, { transaction: t });
+                } else {
+                    await orderItem.update({ quantity: orderItem.quantity - qty }, { transaction: t });
+                    await OrderItem.create({
+                        order_id: order.id,
+                        branch_id: branchId,
+                        user_id: orderItem.user_id,
+                        product_id: orderItem.product_id,
+                        price: orderItem.price,
+                        quantity: qty,
+                        status: 'Ödendi',
+                        selected_options: orderItem.selected_options
+                    }, { transaction: t });
+                }
+            }
+        }
+
+        const methodToSave = paymentMethod;
+        await recordPayment(order.id, branchId, amountToPay, paymentMethod, userId, t);
+        const newPaidAmount = roundMoney(currentPaid + amountToPay);
+        if (newPaidAmount >= netDue - MONEY_TOLERANCE) {
+            await order.update({
+                paid_amount: netDue,
+                status: 'Ödendi',
+                payment_method: methodToSave
+            }, { transaction: t });
+            await OrderItem.update(
+                { status: 'Ödendi' },
+                { where: { order_id: order.id, status: { [Op.in]: PAYABLE_STATUSES } }, transaction: t }
+            );
+            await t.commit();
+            return { message: 'Hesap komple kapatıldı.', isFullyPaid: true, remaining: 0, order: emptyFastTicket() };
+        }
+        await order.update({ paid_amount: newPaidAmount, payment_method: methodToSave }, { transaction: t });
+        const payload = await presentFast(order, t);
+        await t.commit();
+        return {
+            message: 'Kısmi ödeme alındı.',
+            isFullyPaid: false,
+            remaining: roundMoney(remaining - amountToPay),
+            order: payload
+        };
+    } catch (error) {
+        await t.rollback();
+        throw error;
+    }
+};
+
+exports.decreaseFastItem = async (itemId, branchId, userId) => {
+    const t = await sequelize.transaction();
+    try {
+        const order = await findOpenFast(branchId, userId, t, true);
+        if (!order) throw new Error('Açık adisyon yok.');
+        const item = await OrderItem.findOne({
+            where: { id: itemId, order_id: order.id, branch_id: branchId, status: 'Siparişte' },
+            include: [{ model: Product, attributes: ['name'] }],
+            transaction: t
+        });
+        if (!item) throw new Error('İptal edilecek uygun ürün bulunamadı.');
+        const unit = roundMoney(item.price);
+        const paid = roundMoney(order.paid_amount || 0);
+        let newTotal = roundMoney(parseFloat(order.total_amount) - unit);
+        if (newTotal + MONEY_TOLERANCE < paid) {
+            throw new Error('Bu ürünü iptal etmek tahsil edilmiş tutarın altına düşürür.');
+        }
+        if (newTotal < paid) newTotal = paid;
+        await refundUnit(item, branchId, t);
+        if (item.quantity > 1) await item.decrement('quantity', { by: 1, transaction: t });
+        else await item.destroy({ transaction: t });
+
+        const unpaidBase = roundMoney(Math.max(0, newTotal - paid));
+        let discount = roundMoney(order.discount_amount || 0);
+        if (!Number.isFinite(discount) || discount < 0) discount = 0;
+        if (discount > unpaidBase) discount = unpaidBase;
+        const netDue = roundMoney(Math.max(0, newTotal - discount));
+        const remaining = roundMoney(Math.max(0, netDue - paid));
+        const remainingItems = await OrderItem.count({
+            where: { order_id: order.id, status: 'Siparişte' },
+            transaction: t
+        });
+        const patch = { total_amount: newTotal, discount_amount: discount };
+        let isFullyPaid = false;
+        if (remainingItems === 0 && paid <= MONEY_TOLERANCE) {
+            patch.status = 'İptal';
+            patch.discount_amount = 0;
+        } else if (remaining <= MONEY_TOLERANCE) {
+            patch.status = 'Ödendi';
+            patch.paid_amount = netDue;
+            isFullyPaid = true;
+        }
+        await order.update(patch, { transaction: t });
+        if (isFullyPaid) {
+            await OrderItem.update(
+                { status: 'Ödendi' },
+                { where: { order_id: order.id, status: 'Siparişte' }, transaction: t }
+            );
+        }
+        const payload = isFullyPaid || patch.status === 'İptal' ? emptyFastTicket() : await presentFast(order, t);
+        await t.commit();
+        return {
+            name: item.Product?.name || 'Ürün',
+            amount: unit,
+            isFullyPaid,
+            order: payload
+        };
+    } catch (error) {
+        await t.rollback();
+        throw error;
+    }
+};
+
+async function targetTaken(target, branchId, transaction) {
+    if (target.status === 'Dolu' || target.joined_table_id) return true;
+    const own = await Order.findOne({
+        where: { table_id: target.id, branch_id: branchId, status: 'Açık' },
+        transaction
+    });
+    if (own) return true;
+    const member = await Table.findOne({
+        where: { joined_table_id: target.id, branch_id: branchId },
+        transaction
+    });
+    return Boolean(member);
+}
+
+async function freshOrder(tableId, branchId, userId, transaction) {
+    const order = await Order.create({
+        table_id: tableId,
+        branch_id: branchId,
+        user_id: userId || null,
+        status: 'Açık',
+        total_amount: 0,
+        paid_amount: 0,
+        discount_amount: 0
+    }, { transaction });
+    await occupyHome(tableId, branchId, transaction);
+    return order;
+}
+
+exports.moveOrder = async (sourceId, targetId, branchId) => {
+    const source = await findSeat(sourceId, branchId);
+    const target = await findSeat(targetId, branchId);
+    if (!source || !target) throw new Error('Masa bulunamadı.');
+    if (source.id === target.id) throw new Error('Aynı masaya taşınamaz.');
+    const t = await sequelize.transaction();
+    try {
+        const order = await findOpenOrder(source.id, branchId, t, true);
+        if (!order) throw new Error('Bu masada açık hesap yok.');
+        if (await targetTaken(target, branchId, t)) throw new Error('Bu masa dolu.');
+        const oldHome = order.table_id;
+        await order.update({ table_id: target.id }, { transaction: t });
+        await pointGroupAt(oldHome, target.id, branchId, t);
+        await Table.update(
+            { status: 'Boş', joined_table_id: null },
+            { where: { id: source.id, branch_id: branchId }, transaction: t }
+        );
+        await occupyHome(target.id, branchId, t);
+        await t.commit();
+        return { targetTableId: target.id, targetName: target.name, sourceName: source.name };
+    } catch (error) {
+        await t.rollback();
+        throw error;
+    }
+};
+
+exports.mergeOrders = async (sourceId, targetId, mode, branchId, userId) => {
+    if (!['here', 'there', 'both'].includes(mode)) throw new Error('Geçersiz birleştirme.');
+    const source = await findSeat(sourceId, branchId);
+    const target = await findSeat(targetId, branchId);
+    if (!source || !target) throw new Error('Masa bulunamadı.');
+    if (source.id === target.id) throw new Error('Aynı masayla birleştirilemez.');
+    const t = await sequelize.transaction();
+    try {
+        let sourceOrder = await findOpenOrder(source.id, branchId, t, true);
+        let targetOrder = await findOpenOrder(target.id, branchId, t, true);
+        if (sourceOrder && targetOrder && sourceOrder.id === targetOrder.id) {
+            throw new Error('Bu masalar zaten birleşik.');
+        }
+        if (!sourceOrder && !targetOrder) throw new Error('Açık hesap yok.');
+
+        let emptiedTableId = null;
+        let homeTable = source;
+
+        if (mode === 'here') {
+            if (!targetOrder) throw new Error('Seçilen masada açık hesap yok.');
+            if (!sourceOrder) sourceOrder = await freshOrder(source.id, branchId, userId, t);
+            if (sourceOrder.table_id !== source.id) await claimHome(sourceOrder, source, branchId, t);
+            if (targetOrder.id !== sourceOrder.id) {
+                const donorHome = await absorbOrder(targetOrder, sourceOrder, t);
+                await pointGroupAt(donorHome, source.id, branchId, t);
+            }
+            await Table.update(
+                { status: 'Boş', joined_table_id: null },
+                { where: { id: target.id, branch_id: branchId }, transaction: t }
+            );
+            await occupyHome(source.id, branchId, t);
+            emptiedTableId = target.id;
+            homeTable = source;
+        } else if (mode === 'there') {
+            if (!sourceOrder) throw new Error('Bu masada açık hesap yok.');
+            if (!targetOrder) {
+                await claimHome(sourceOrder, target, branchId, t);
+            } else {
+                if (targetOrder.table_id !== target.id) await claimHome(targetOrder, target, branchId, t);
+                if (sourceOrder.id !== targetOrder.id) {
+                    const donorHome = await absorbOrder(sourceOrder, targetOrder, t);
+                    await pointGroupAt(donorHome, target.id, branchId, t);
+                }
+            }
+            await Table.update(
+                { status: 'Boş', joined_table_id: null },
+                { where: { id: source.id, branch_id: branchId }, transaction: t }
+            );
+            await occupyHome(target.id, branchId, t);
+            emptiedTableId = source.id;
+            homeTable = target;
+        } else {
+            if (!sourceOrder && targetOrder) {
+                sourceOrder = targetOrder;
+                await claimHome(sourceOrder, source, branchId, t);
+                targetOrder = null;
+            }
+            if (!sourceOrder) sourceOrder = await freshOrder(source.id, branchId, userId, t);
+            if (sourceOrder.table_id !== source.id) await claimHome(sourceOrder, source, branchId, t);
+            if (targetOrder && targetOrder.id !== sourceOrder.id) {
+                const donorHome = await absorbOrder(targetOrder, sourceOrder, t);
+                await pointGroupAt(donorHome, source.id, branchId, t);
+            }
+            await occupyHome(source.id, branchId, t);
+            await Table.update(
+                { status: 'Dolu', joined_table_id: source.id },
+                { where: { id: target.id, branch_id: branchId }, transaction: t }
+            );
+            homeTable = source;
+        }
+
+        await t.commit();
+        return {
+            homeTableId: homeTable.id,
+            homeName: homeTable.name,
+            emptiedTableId,
+            mode
+        };
+    } catch (error) {
+        await t.rollback();
         throw error;
     }
 };

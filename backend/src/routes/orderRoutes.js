@@ -27,7 +27,13 @@ router.post('/items/cancel', floor, orderController.cancelItems);
 router.delete('/item/:itemId', floor, orderController.cancelItem);
 router.post('/table/:tableId/discount', floor, orderController.applyDiscount);
 router.post('/table/:tableId/pay', floor, orderController.payOrder);
+router.post('/table/:tableId/move', floor, orderController.moveTableOrder);
+router.post('/table/:tableId/merge', floor, orderController.mergeTableOrders);
 
-router.post('/fast-sale', floor, orderController.handleFastSale);
+router.get('/fast-sale', floor, orderController.getFastSale);
+router.post('/fast-sale/items', floor, orderController.addFastItems);
+router.post('/fast-sale/items/:itemId/decrease', floor, orderController.decreaseFastItem);
+router.post('/fast-sale/discount', floor, orderController.discountFastSale);
+router.post('/fast-sale/pay', floor, orderController.payFastSale);
 
 module.exports = router;

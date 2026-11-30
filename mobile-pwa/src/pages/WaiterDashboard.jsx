@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import api from '../services/api';
 import { holdingReservation, todayKey } from '../utils/reservationWindow';
 import BrandMark from '../components/BrandMark';
+import TableBill, { TablePress } from '../components/TableBill';
+import TableMerge from '../components/TableMerge';
 import { readBrand } from '../utils/brand';
 import './Dashboard.css'; // Kasa ile aynı masa tasarımını kullanıyoruz
 
@@ -69,8 +72,15 @@ const WaiterDashboard = () => {
     const [menuMounted, setMenuMounted] = useState(false);
     const [menuShown, setMenuShown] = useState(false);
     const [tableWarn, setTableWarn] = useState(null);
+    const [bill, setBill] = useState(null);
+    const [moveFrom, setMoveFrom] = useState(null);
+    const [moveNote, setMoveNote] = useState('');
+    const [mergeFrom, setMergeFrom] = useState(null);
+    const [mergeTarget, setMergeTarget] = useState(null);
+    const [mergeNote, setMergeNote] = useState('');
     const [loading, setLoading] = useState(true);
     const navigate = useNavigate();
+    const location = useLocation();
     const user = JSON.parse(localStorage.getItem('user'));
 
     useEffect(() => {
@@ -81,9 +91,37 @@ const WaiterDashboard = () => {
     }, []);
 
     useEffect(() => {
+        const moving = location.state?.moveFrom;
+        const merging = location.state?.mergeFrom;
+        if (!moving?.id && !merging?.id) return;
+        if (moving?.id) {
+            setMoveFrom(moving);
+            setMoveNote('');
+            setMergeFrom(null);
+            setMergeTarget(null);
+            setMergeNote('');
+        } else {
+            setMergeFrom(merging);
+            setMergeTarget(null);
+            setMergeNote('');
+            setMoveFrom(null);
+            setMoveNote('');
+        }
+        navigate('/waiter-dashboard', { replace: true, state: null });
+    }, [location.state, navigate]);
+
+    useEffect(() => {
         fetchTables();
-        const interval = setInterval(fetchTables, 5000); // Garson ekranı her 5 saniyede bir güncellenir
-        return () => clearInterval(interval);
+        const token = localStorage.getItem('token');
+        const socket = token
+            ? io(api.defaults.baseURL.replace(/\/api\/?$/, ''), { auth: { token } })
+            : null;
+        socket?.on('updateTables', fetchTables);
+        const interval = setInterval(fetchTables, 45000);
+        return () => {
+            clearInterval(interval);
+            socket?.disconnect();
+        };
     }, []);
 
     useEffect(() => {
@@ -114,7 +152,40 @@ const WaiterDashboard = () => {
         }
     };
 
+    const tableTaken = (table) => table.status !== 'Boş' || table.joined_table_id;
+
+    const placeMove = async (table) => {
+        try {
+            await api.post(`/orders/table/${moveFrom.id}/move`, { targetTableId: table.id });
+            setMoveFrom(null);
+            setMoveNote('');
+            fetchTables();
+        } catch (error) {
+            setMoveNote(error.response?.data?.message || 'Masa taşınamadı.');
+        }
+    };
+
     const openTable = (table) => {
+        if (mergeFrom) {
+            if (table.id === mergeFrom.id) return;
+            setMergeTarget(table);
+            setMergeNote('');
+            return;
+        }
+        if (moveFrom) {
+            if (table.id === moveFrom.id) return;
+            if (tableTaken(table)) {
+                setMoveNote('Bu masa dolu.');
+                return;
+            }
+            const movingHold = holdingReservation(reservations, table);
+            if (movingHold) {
+                setTableWarn({ table, reservation: movingHold, move: true });
+                return;
+            }
+            placeMove(table);
+            return;
+        }
         const hold = holdingReservation(reservations, table);
         if (hold) {
             setTableWarn({ table, reservation: hold });
@@ -123,10 +194,20 @@ const WaiterDashboard = () => {
         navigate(`/waiter-order/${table.id}`);
     };
 
+    const peekTable = async (table, origin) => {
+        setBill({ table, origin: origin || null, order: null, loading: true, error: '' });
+        try {
+            const res = await api.get(`/orders/table/${table.id}`);
+            setBill(current => (current?.table?.id === table.id ? { ...current, table, order: res.data, loading: false, error: '' } : current));
+        } catch (error) {
+            setBill(current => (current?.table?.id === table.id ? { ...current, table, order: null, loading: false, error: 'Adisyon alınamadı.' } : current));
+        }
+    };
+
     const mark = async (row, status) => {
         await api.patch(`/reservations/${row.id}`, { status });
         await fetchTables();
-        if (status === 'Geldi') {
+        if (status === 'Geldi' && row.table_id) {
             setListOpen(false);
             navigate(`/waiter-order/${row.table_id}`);
         }
@@ -146,14 +227,27 @@ const WaiterDashboard = () => {
                 <div className="header-row">
                     <div className="header-left">
                         {brand ? <BrandMark brand={brand} /> : <h2>SÜMEN <span>POS</span></h2>}
-                        <span className="waiter-badge">🚶 {user?.name} {user?.surname} · {user?.branch_name || 'Şube'}</span>
                     </div>
                     <button type="button" className="menu-btn" aria-label="Menü" onClick={openMenu}>
                         <span /><span /><span />
                     </button>
                 </div>
             </header>
-            <main className="dashboard-content">
+            <main className={`dashboard-content ${moveFrom || mergeFrom ? 'selecting' : ''}`}>
+                {moveFrom && (
+                    <div className="move-bar">
+                        <span>{moveFrom.name} nereye taşınsın?</span>
+                        {moveNote && <em>{moveNote}</em>}
+                        <button type="button" onClick={() => { setMoveFrom(null); setMoveNote(''); }}>Vazgeç</button>
+                    </div>
+                )}
+                {mergeFrom && !mergeTarget && (
+                    <div className="move-bar">
+                        <span>{mergeFrom.name} ile hangisi birleşsin?</span>
+                        {mergeNote && <em>{mergeNote}</em>}
+                        <button type="button" onClick={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); }}>Vazgeç</button>
+                    </div>
+                )}
                 <div className="table-grid">
 
                     <div
@@ -161,7 +255,7 @@ const WaiterDashboard = () => {
                         onClick={() => navigate('/waiter-order/fast')}
                     >
                         <div className="table-number">HIZLI SATIŞ</div>
-                        <div className="table-status">Gel-Al Sipariş Gir</div>
+                        <div className="table-status">Gel-al</div>
                     </div>
 
                     {/* Aşağısı mevcut masa listeleme (tables.map) kodu olarak devam edecek... */}
@@ -169,10 +263,11 @@ const WaiterDashboard = () => {
                         const hold = holdingReservation(reservations, table);
                         const tone = table.status !== 'Boş' ? 'occupied' : hold ? 'reserved' : 'empty';
                         return (
-                            <div
+                            <TablePress
                                 key={table.id}
                                 className={`table-card ${tone}`}
-                                onClick={() => openTable(table)}
+                                onOpen={() => openTable(table)}
+                                onPeek={(origin) => peekTable(table, origin)}
                             >
                                 <div className="table-number">{table.name}</div>
                                 <div className="table-status">
@@ -186,7 +281,7 @@ const WaiterDashboard = () => {
                                 {table.status !== 'Boş' && table.total_amount > 0 && (
                                     <div className="table-amount">₺{parseFloat(table.total_amount).toFixed(2)}</div>
                                 )}
-                            </div>
+                            </TablePress>
                         );
                     })}
                 </div>
@@ -194,6 +289,9 @@ const WaiterDashboard = () => {
             {menuMounted && (
                 <div className={`waiter-menu${menuShown ? ' open' : ''}`} onClick={closeMenu}>
                     <div className="waiter-menu-panel" onClick={(event) => event.stopPropagation()}>
+                        <div className="menu-staff">
+                            {[[user?.name, user?.surname].filter(Boolean).join(' '), user?.branch_name].filter(Boolean).join(' · ')}
+                        </div>
                         <button type="button" className="menu-item" onClick={() => { closeMenu(); setListOpen(true); }}>
                             <MenuIcon name="calendar" />
                             <span>Rezervasyonlar</span>
@@ -246,15 +344,50 @@ const WaiterDashboard = () => {
                     </div>
                 </div>
             )}
+            <TableBill
+                bill={bill}
+                onClose={() => setBill(null)}
+                onMove={(table) => {
+                    setBill(null);
+                    setMergeFrom(null);
+                    setMergeTarget(null);
+                    setMergeNote('');
+                    setMoveFrom({ id: table.id, name: table.name });
+                    setMoveNote('');
+                }}
+                onMerge={(table) => {
+                    setBill(null);
+                    setMoveFrom(null);
+                    setMoveNote('');
+                    setMergeFrom({ id: table.id, name: table.name });
+                    setMergeTarget(null);
+                    setMergeNote('');
+                }}
+            />
+            {mergeFrom && mergeTarget && (
+                <TableMerge
+                    source={mergeFrom}
+                    picked={mergeTarget}
+                    onClose={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); }}
+                    onBack={() => setMergeTarget(null)}
+                    onDone={() => { setMergeFrom(null); setMergeTarget(null); setMergeNote(''); fetchTables(); }}
+                />
+            )}
             {tableWarn && (
                 <div className="table-warn" onClick={() => setTableWarn(null)}>
                     <div className="table-warn-card" onClick={(event) => event.stopPropagation()}>
                         <h3>{tableWarn.reservation.guest_name}</h3>
                         <p>{clock(tableWarn.reservation.starts_at)} · {tableWarn.reservation.party_size} kişi · {tableWarn.table.name}</p>
-                        <p className="table-warn-ask">Masa yine de açılsın mı?</p>
+                        <p className="table-warn-ask">{tableWarn.move ? 'Hesap yine de bu masaya taşınsın mı?' : 'Masa yine de açılsın mı?'}</p>
                         <div className="table-warn-actions">
                             <button type="button" className="warn-ghost" onClick={() => setTableWarn(null)}>Vazgeç</button>
-                            <button type="button" className="warn-open" onClick={() => { const id = tableWarn.table.id; setTableWarn(null); navigate(`/waiter-order/${id}`); }}>Aç</button>
+                            <button type="button" className="warn-open" onClick={() => {
+                                const table = tableWarn.table;
+                                const moving = tableWarn.move;
+                                setTableWarn(null);
+                                if (moving) placeMove(table);
+                                else navigate(`/waiter-order/${table.id}`);
+                            }}>{tableWarn.move ? 'Taşı' : 'Aç'}</button>
                         </div>
                     </div>
                 </div>

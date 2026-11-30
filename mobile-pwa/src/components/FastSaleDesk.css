@@ -1,0 +1,415 @@
+.fast-sale-desk {
+    display: flex;
+    flex: 1 1 auto;
+    align-self: stretch;
+    min-width: 0;
+    min-height: 0;
+    background: #0a0a0a;
+    color: #f0f0f0;
+    overflow: hidden;
+}
+
+.fast-sale-desk.page {
+    height: 100vh;
+}
+
+.fast-sale-desk.stacked {
+    flex-direction: column;
+}
+
+.fast-menu {
+    flex: 2;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #121212;
+}
+
+.fast-sale-desk.stacked .fast-menu {
+    flex: 1;
+}
+
+.fast-cats {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 15px 20px;
+    border-bottom: 1px solid #222;
+    background: #0a0a0a;
+}
+
+.fast-cats button {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border: 1px solid #222;
+    border-radius: 8px;
+    background: #111;
+    color: #888;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.fast-cats button.active {
+    color: var(--accent-ink, #111);
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.fast-products {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+    padding: 16px;
+    align-content: start;
+}
+
+.fast-product {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border: 1px solid #222;
+    border-radius: 10px;
+    background: #111;
+    color: #fff;
+    text-align: left;
+    cursor: pointer;
+}
+
+.fast-visual {
+    display: block;
+    aspect-ratio: 16 / 10;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0a0a0a;
+}
+
+.fast-visual img,
+.fast-visual svg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.fast-name {
+    font-weight: 800;
+}
+
+.fast-price {
+    color: var(--accent);
+    font-weight: 800;
+}
+
+.fast-short {
+    color: #ff6b6b;
+    font-size: 11px;
+}
+
+.fast-receipt {
+    flex: 1.1;
+    max-width: 420px;
+    min-width: 280px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid #222;
+    background: #0a0a0a;
+}
+
+.fast-sale-desk.stacked .fast-receipt {
+    flex: 0 0 46%;
+    max-width: none;
+    min-width: 0;
+    border-left: 0;
+    border-bottom: 2px solid var(--accent);
+}
+
+.fast-receipt header,
+.fast-receipt footer {
+    padding: 16px;
+    background: #121212;
+}
+
+.fast-receipt header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid #222;
+}
+
+.fast-receipt h2 {
+    margin: 0;
+    color: var(--accent);
+    font-size: 20px;
+    letter-spacing: 1px;
+}
+
+.fast-leave {
+    background: transparent;
+    color: #ff8a80;
+    border: 1px solid #ff8a80;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.fast-lines {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px;
+}
+
+.fast-empty {
+    margin: 0;
+    color: #666;
+    font-size: 13px;
+}
+
+.fast-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    padding: 12px;
+    border: 1px solid #222;
+    border-radius: 8px;
+    background: #111;
+}
+
+.fast-line strong,
+.fast-line span {
+    display: block;
+}
+
+.fast-line span {
+    margin-top: 4px;
+    color: var(--accent);
+    font-size: 12px;
+}
+
+.fast-line-side {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.fast-line-side b {
+    color: var(--accent);
+}
+
+.fast-line-side button {
+    width: 28px;
+    height: 28px;
+    border: 1px solid #e63946;
+    border-radius: 4px;
+    background: transparent;
+    color: #e63946;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.fast-receipt footer {
+    border-top: 1px solid #222;
+}
+
+.fast-receipt footer div {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.fast-due {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #333;
+    font-size: 20px;
+    font-weight: 900;
+}
+
+.fast-due b {
+    color: var(--accent);
+}
+
+.fast-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.fast-actions button,
+.fast-modal-actions button,
+.fast-notice button,
+.fast-discount-type button {
+    border: none;
+    border-radius: 8px;
+    padding: 12px 10px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.fast-actions button {
+    flex: 1;
+}
+
+.fast-actions .cash,
+.fast-modal-actions .cash {
+    background: #2ecc71;
+    color: #111;
+}
+
+.fast-actions .card,
+.fast-modal-actions .card {
+    background: #3498db;
+    color: #fff;
+}
+
+.fast-actions .settle {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+}
+
+.fast-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.85);
+}
+
+.fast-modal-card {
+    width: min(520px, 100%);
+    max-height: min(640px, 100%);
+    overflow: auto;
+    padding: 18px;
+    border: 2px solid var(--accent);
+    border-radius: 12px;
+    background: #111;
+    color: #fff;
+}
+
+.fast-modal-card h3 {
+    margin: 0 0 6px;
+}
+
+.fast-modal-card > p {
+    margin: 0 0 12px;
+    color: #888;
+}
+
+.fast-modal-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.fast-modal-scroll h4 {
+    margin: 0 0 8px;
+    color: #aaa;
+    font-size: 13px;
+}
+
+.fast-options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fast-options button,
+.fast-discount-type button {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    background: #1a1a1a;
+    color: #fff;
+    border: 1px solid #333;
+    text-align: left;
+}
+
+.fast-options button.selected,
+.fast-discount-type button.selected {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.fast-modal-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.fast-modal-actions button {
+    flex: 1;
+    background: var(--accent);
+    color: var(--accent-ink, #111);
+}
+
+.fast-modal-actions button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.fast-modal-actions .ghost,
+.fast-discount-type {
+    background: transparent;
+}
+
+.fast-modal-actions .ghost {
+    color: #ccc;
+    border: 1px solid #444;
+}
+
+.fast-pay-card label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #aaa;
+}
+
+.fast-pay-card input {
+    padding: 12px;
+    border: 1px solid #333;
+    border-radius: 8px;
+    background: #0a0a0a;
+    color: #fff;
+    font-size: 18px;
+    font-weight: 800;
+}
+
+.fast-discount-type {
+    display: flex;
+    gap: 8px;
+}
+
+.fast-pay-error,
+.fast-notice p {
+    color: #ff8a80;
+}
+
+.fast-notice {
+    text-align: center;
+}
+
+.fast-notice button {
+    width: 100%;
+    margin-top: 16px;
+    background: var(--accent);
+    color: var(--accent-ink, #111);
+}

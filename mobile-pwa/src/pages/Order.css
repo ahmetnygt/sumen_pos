@@ -46,26 +46,76 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 10px 15px;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 10px 12px;
     background: #111;
     border-bottom: 1px solid #222;
+    min-width: 0;
+    container-type: inline-size;
+}
+
+.receipt-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.receipt-side {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    padding: 6px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    cursor: pointer;
 }
 
 .receipt-header h2 {
-    font-size: 18px;
     margin: 0;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    color: var(--primary-color);
+    font-size: 20px;
     font-weight: 800;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 .close-panel-btn {
     background: transparent;
     color: var(--danger-color);
     border: 1px solid var(--danger-color);
-    padding: 6px 12px;
+    padding: 6px 10px;
     border-radius: 4px;
     font-size: 11px;
     font-weight: bold;
+    white-space: nowrap;
+    flex: 0 0 auto;
     cursor: pointer;
+}
+
+@container (max-width: 460px) {
+    .receipt-actions {
+        gap: 4px;
+    }
+
+    .receipt-side,
+    .close-panel-btn {
+        font-size: 10px;
+        padding: 6px 6px;
+    }
+
+    .receipt-header h2 {
+        font-size: 17px;
+    }
 }
 
 .receipt-body {
@@ -74,6 +124,16 @@ body {
     flex-direction: column;
     padding: 10px 15px;
     overflow: hidden;
+    min-height: 0;
+}
+
+.receipt-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-right: 5px;
+    overscroll-behavior: contain;
 }
 
 .section-title {
@@ -105,12 +165,73 @@ body {
     align-items: center;
 }
 
+.pending-swipe {
+    position: relative;
+    margin-bottom: 10px;
+    border-radius: 6px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    list-style: none;
+}
+
+.pending-swipe-hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+}
+
+.pending-swipe.right .pending-swipe-hint {
+    justify-content: flex-start;
+    background: color-mix(in srgb, var(--accent) 28%, #111);
+    color: var(--accent);
+}
+
+.pending-swipe.left .pending-swipe-hint {
+    justify-content: flex-end;
+    background: color-mix(in srgb, #e63946 34%, #111);
+    color: #ffb4b4;
+}
+
+.pending-swipe.armed.right .pending-swipe-hint {
+    background: var(--accent);
+    color: var(--accent-ink);
+}
+
+.pending-swipe.armed.left .pending-swipe-hint {
+    background: #e63946;
+    color: #fff;
+}
+
 .pending-item-row {
-    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    position: relative;
+    z-index: 1;
+    background: color-mix(in srgb, var(--accent) 8%, #101010);
     padding: 8px;
     border-radius: 6px;
     border: 1px solid #222;
-    margin-bottom: 10px;
+    margin-bottom: 0;
+    touch-action: none;
+    user-select: none;
+    transition: transform 160ms ease, border-color 160ms ease;
+}
+
+.pending-swipe.dragging .pending-item-row {
+    transition: none;
+}
+
+.pending-swipe.right .pending-item-row {
+    border-color: color-mix(in srgb, var(--accent) 70%, #222);
+}
+
+.pending-swipe.left .pending-item-row {
+    border-color: #e63946;
 }
 
 /* Mobilde silme eksi tuşunu parmak boyuna getirdik */
@@ -180,22 +301,26 @@ body {
 /* 2. KISIM: ALTTAKI MENÜ SEÇİMİ */
 .menu-panel {
     flex: 0.4;
-    /* Ekranın %55'i */
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--surface-color);
     overflow: hidden;
 }
 
-/* Kategori kaydırma çubuğunu mobilde gizledik (parmakla kayar) */
 .category-slider {
     display: flex;
+    align-items: center;
     gap: 8px;
+    flex: 0 0 64px;
+    height: 64px;
+    min-height: 64px;
     overflow-x: auto;
-    padding: 12px;
+    padding: 0 12px;
     background: #111;
     border-bottom: 1px solid #222;
     scrollbar-width: none;
+    box-sizing: border-box;
 }
 
 .category-slider::-webkit-scrollbar {
@@ -204,7 +329,8 @@ body {
 
 .cat-btn {
     flex: 0 0 auto;
-    padding: 10px 16px;
+    height: 40px;
+    padding: 0 16px;
     background: #222;
     color: var(--text-muted);
     border: 1px solid #333;
@@ -216,6 +342,7 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    box-sizing: border-box;
 }
 
 .cat-btn .menu-glyph {
@@ -234,47 +361,65 @@ body {
     grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
     gap: 10px;
     padding: 12px;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     align-content: start;
+    align-items: start;
+    grid-auto-rows: max-content;
 }
 
 .prod-btn {
+    width: 100%;
+    min-width: 0;
     background: #1a1a1a;
     border: 1px solid #333;
-    padding: 0 6px 8px;
-    min-height: 148px;
+    padding: 0 0 8px;
+    height: max-content;
     border-radius: 8px;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    align-items: center;
+    align-items: stretch;
     gap: 4px;
     overflow: hidden;
+    align-self: start;
     transition: 0.1s;
 }
 
 .prod-btn .prod-visual {
-    width: calc(100% + 12px);
-    margin: 0 -6px 4px;
+    position: relative;
+    display: block;
+    width: 100%;
+    height: auto;
     aspect-ratio: 16 / 10;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    margin: 0 0 6px;
+    flex: none;
     overflow: hidden;
     background: #111;
     border-radius: 7px 7px 0 0;
 }
 
+.prod-btn .prod-visual img.prod-mark,
+.prod-btn .prod-visual .menu-glyph {
+    position: absolute;
+    max-width: none;
+}
+
 .prod-btn .prod-visual img.prod-mark {
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
 }
 
 .prod-btn .prod-visual .menu-glyph {
+    top: 50%;
+    left: 50%;
     width: 40px;
     height: 40px;
+    transform: translate(-50%, -50%);
     color: var(--accent);
 }
 
@@ -288,7 +433,8 @@ body {
     color: #eee;
     font-size: 12px;
     font-weight: 600;
-    margin-bottom: 5px;
+    margin-bottom: 2px;
+    padding: 0 8px;
     text-align: center;
     line-height: 1.2;
 }
@@ -297,6 +443,15 @@ body {
     color: var(--primary-color);
     font-size: 13px;
     font-weight: 800;
+    padding: 0 8px;
+}
+
+.prod-btn > span:not(.prod-visual) {
+    display: block;
+    max-width: 100%;
+    padding-left: 8px;
+    padding-right: 8px;
+    text-align: center;
 }
 
 /* --- SEÇENEKLER POP-UP (MODAL) TASARIMI --- */

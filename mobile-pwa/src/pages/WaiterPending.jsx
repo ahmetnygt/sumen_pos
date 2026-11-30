@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import api from '../services/api';
 import './Dashboard.css';
 
@@ -25,8 +26,16 @@ const WaiterPending = () => {
 
     useEffect(() => {
         load();
-        const timer = setInterval(load, 5000);
-        return () => clearInterval(timer);
+        const token = localStorage.getItem('token');
+        const socket = token
+            ? io(api.defaults.baseURL.replace(/\/api\/?$/, ''), { auth: { token } })
+            : null;
+        socket?.on('updateTables', load);
+        const timer = setInterval(load, 45000);
+        return () => {
+            clearInterval(timer);
+            socket?.disconnect();
+        };
     }, []);
 
     const serve = async (id) => {

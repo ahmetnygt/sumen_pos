@@ -10,7 +10,8 @@ const Table = sequelize.define('Table', {
     canvas_h: { type: DataTypes.INTEGER, allowNull: true },
     status: { type: DataTypes.ENUM('Boş', 'Dolu', 'Rezerve'), defaultValue: 'Boş' },
     branch_id: { type: DataTypes.INTEGER, allowNull: true },
-    salon_id: { type: DataTypes.INTEGER, allowNull: true }
+    salon_id: { type: DataTypes.INTEGER, allowNull: true },
+    joined_table_id: { type: DataTypes.INTEGER, allowNull: true }
 }, {
     tableName: 'tables',
     timestamps: false // Masalar için oluşturulma tarihine pek gerek yok

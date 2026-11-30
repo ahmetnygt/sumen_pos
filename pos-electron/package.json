@@ -18,10 +18,12 @@
     "escpos": "^3.0.0-alpha.6",
     "escpos-network": "^3.0.0-alpha.5",
     "escpos-usb": "^3.0.0-alpha.4",
+    "flatpickr": "^4.6.13",
     "react": "^19.2.5",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.2.5",
     "react-router-dom": "^7.14.2",
+    "react-time-picker": "^8.1.0",
     "socket.io-client": "^4.8.3",
     "usb": "^1.9.2"
   },

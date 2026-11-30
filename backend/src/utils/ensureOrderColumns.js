@@ -1,6 +1,21 @@
 const { sequelize } = require('../models');
 
+async function addColumn(table, column, type) {
+    const dialect = sequelize.getDialect();
+    if (dialect === 'mysql') {
+        const [rows] = await sequelize.query(`SHOW COLUMNS FROM \`${table}\` LIKE :column`, { replacements: { column } });
+        if (!rows.length) await sequelize.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${type}`);
+        return;
+    }
+    if (dialect !== 'sqlite') return;
+    const [rows] = await sequelize.query(`PRAGMA table_info('${table}')`);
+    if (!rows.some(row => row.name === column)) {
+        await sequelize.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+}
+
 async function ensureOrderColumns() {
+    await addColumn('order_items', 'note', "VARCHAR(200) DEFAULT ''");
     if (sequelize.getDialect() !== 'sqlite') return;
     const [rows] = await sequelize.query("PRAGMA table_info('orders')");
     const names = new Set(rows.map(row => row.name));

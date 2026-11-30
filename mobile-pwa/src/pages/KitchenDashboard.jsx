@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../services/api';
 import { io } from 'socket.io-client';
@@ -223,8 +224,15 @@ const KitchenDashboard = () => {
         }).ghosts.push(ghost);
     });
 
+    const navigate = useNavigate();
     const cook = JSON.parse(localStorage.getItem('user') || '{}');
     const cookName = [cook.name, cook.surname].filter(Boolean).join(' ');
+    const cookLine = [cookName, cook.branch_name].filter(Boolean).join(' · ');
+    const handleLogout = () => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        navigate('/');
+    };
 
     const timeLabel = (iso) => {
         const label = clockOf(iso);
@@ -257,11 +265,7 @@ const KitchenDashboard = () => {
                 <header className="kds-header">
                     <div className="kds-header-row">
                         <div className="kds-header-left">
-                            <BrandMark brand={readBrand()} />
-                            <div>
-                                <h1>Mutfak</h1>
-                                {cookName ? <span className="kds-cook">{cookName}</span> : null}
-                            </div>
+                            {readBrand() ? <BrandMark brand={readBrand()} /> : <h1>SÜMEN POS</h1>}
                         </div>
                         <button type="button" className="history-trigger" aria-label="Geçmiş" onClick={() => setShowHistory(true)}>
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -301,6 +305,7 @@ const KitchenDashboard = () => {
                                                         {options.map((name, index) => <span key={`${item.id}-${index}`}>+{name} </span>)}
                                                     </div>
                                                 )}
+                                                {item.note ? <div className="item-options">{item.note}</div> : null}
                                             </div>
                                             <button
                                                 type="button"
@@ -344,6 +349,7 @@ const KitchenDashboard = () => {
             </div>
 
             <aside className={`kds-sidebar${showHistory ? ' mobile-open' : ''}`}>
+                {cookLine ? <div className="sidebar-staff">{cookLine}</div> : null}
                 <div className="sidebar-header">
                     <h3>Son tamamlananlar</h3>
                     <button type="button" className="history-close" onClick={() => setShowHistory(false)}>Kapat</button>
@@ -362,6 +368,7 @@ const KitchenDashboard = () => {
                         </article>
                     ))}
                 </div>
+                <button type="button" className="sidebar-logout" onClick={handleLogout}>Çıkış</button>
             </aside>
 
             {notice && <div className="kds-notice">{notice}</div>}

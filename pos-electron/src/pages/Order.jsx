@@ -4,6 +4,8 @@ import api from '../services/api';
 import './Order.css';
 import { MenuGlyph, ProductMark } from '../components/menuIcons';
 import StockWarn, { shortagesFor, stockShortages } from '../components/StockWarn';
+import FastSaleDesk from '../components/FastSaleDesk';
+import { useNumpadKeys } from '../utils/numpadKeys';
 
 function shortageText(rows) {
   return (rows || []).map(row => row.name).filter(Boolean).join(', ');
@@ -15,6 +17,76 @@ function parseOptionList(value) {
     try { current = JSON.parse(current); } catch (error) { return []; }
   }
   return Array.isArray(current) ? current : [];
+}
+
+function PendingSwipe({ children, onOpen, onShift }) {
+  const start = useRef(null);
+  const dx = useRef(0);
+  const dy = useRef(0);
+  const scrollLock = useRef(null);
+  const [offset, setOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const pinScroll = () => {
+    if (scrollLock.current) scrollLock.current.el.scrollTop = scrollLock.current.top;
+  };
+  const down = (event) => {
+    if (event.button !== 0 || event.target.closest('button')) return;
+    const scroller = event.currentTarget.closest('.receipt-scroll');
+    scrollLock.current = scroller ? { el: scroller, top: scroller.scrollTop } : null;
+    start.current = { x: event.clientX, y: event.clientY };
+    dx.current = 0;
+    dy.current = 0;
+    setDragging(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const move = (event) => {
+    if (!start.current) return;
+    const rawX = event.clientX - start.current.x;
+    const rawY = event.clientY - start.current.y;
+    if (scrollLock.current && Math.abs(rawY) > Math.abs(rawX) && Math.abs(rawX) < 14) {
+      scrollLock.current.el.scrollTop = scrollLock.current.top - rawY;
+      dx.current = 0;
+      dy.current = rawY;
+      setOffset(0);
+      return;
+    }
+    pinScroll();
+    dx.current = Math.max(-88, Math.min(88, rawX));
+    dy.current = rawY;
+    setOffset(dx.current);
+  };
+  const up = () => {
+    pinScroll();
+    scrollLock.current = null;
+    if (!start.current) return;
+    const delta = dx.current;
+    const vertical = Math.abs(dy.current);
+    start.current = null;
+    setDragging(false);
+    setOffset(0);
+    if (vertical > 16 && Math.abs(delta) < 48) return;
+    if (delta <= -48) onShift(-1);
+    else if (delta >= 48) onShift(1);
+    else if (Math.abs(delta) < 8) onOpen();
+  };
+  const side = offset < 0 ? 'left' : 'right';
+  const armed = Math.abs(offset) >= 48;
+  return (
+    <li
+      className={`pending-swipe ${side}${armed ? ' armed' : ''}${dragging ? ' dragging' : ''}`}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={up}
+    >
+      <span className="pending-swipe-hint" style={{ opacity: Math.min(1, Math.abs(offset) / 36) }} aria-hidden="true">
+        {offset < 0 ? '−1' : '+1'}
+      </span>
+      <div className="order-list-item pending-item-row" style={{ transform: `translateX(${offset}px)` }}>
+        {children}
+      </div>
+    </li>
+  );
 }
 
 const Order = () => {
@@ -31,6 +103,8 @@ const Order = () => {
 
   // YENİ EKLENENLER (Sepet) State'i
   const [pendingItems, setPendingItems] = useState([]);
+  const [editingPending, setEditingPending] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
 
   // --- KASA MODALI STATE'LERİ ---
   const [showCheckout, setShowCheckout] = useState(false);
@@ -68,6 +142,10 @@ const Order = () => {
   }, [showCheckout]);
 
   const fetchData = async () => {
+    if (tableId === 'fast') {
+      setLoading(false);
+      return;
+    }
     try {
       const [menuRes, availRes] = await Promise.all([
         api.get('/menu'),
@@ -125,7 +203,7 @@ const Order = () => {
 
     // 2. Benzersiz ID oluştur (12-Duble,Buzlu)
     const optionsKey = selectedOptions.map(o => o.name).sort().join(',');
-    const uniqueId = `${product.id}-${optionsKey}`;
+    const uniqueId = `${product.id}-${optionsKey}-`;
 
     setPendingItems(prev => {
       const existing = prev.find(item => item.uniqueId === uniqueId);
@@ -143,6 +221,7 @@ const Order = () => {
         lineTotal: finalUnitPrice,
         basePrice: basePrice, // Asıl ürünü yollarken lazım
         selectedOptions, // BÜYÜ BURADA: Backend'e yollayacağımız ekstralar
+        note: '',
         allowShort
       }];
     });
@@ -168,6 +247,8 @@ const Order = () => {
   // Menüden bir ürüne tıklandığında çalışır
   const handleProductClick = (product) => {
     // BÜYÜ BURADA: Artık ProductOptionGroups dizisine bakıyoruz
+    setEditingPending(null);
+    setNoteDraft('');
     if (product.ProductOptionGroups && product.ProductOptionGroups.length > 0) {
       setSelectedProductForModal(product);
       setActiveOptions([]); // Önceki seçimleri temizle
@@ -200,7 +281,7 @@ const Order = () => {
   const isSelectionValid = () => {
     if (!selectedProductForModal) return false;
     // Sadece "secim" (Zorunlu) olan grupları bul
-    const mandatoryGroups = selectedProductForModal.ProductOptionGroups.filter(g => g.type === 'secim');
+    const mandatoryGroups = (selectedProductForModal.ProductOptionGroups || []).filter(g => g.type === 'secim');
 
     // Her zorunlu gruptan en az 1 tane seçilmiş mi kontrol et
     for (const group of mandatoryGroups) {
@@ -211,9 +292,66 @@ const Order = () => {
   };
 
   // Pop-up'ta "Sepete Ekle" butonuna basınca
+  const applyPendingEdit = (product, options) => {
+    const extraPrice = options.reduce((sum, opt) => sum + parseFloat(opt.price_diff || 0), 0);
+    const unit = parseFloat(product.price || 0) + extraPrice;
+    const note = noteDraft.trim().slice(0, 200);
+    const optionsKey = options.map(opt => opt.name).sort().join(',');
+    const uniqueId = `${product.id}-${optionsKey}-${note}`;
+    setPendingItems(prev => {
+      const current = prev.find(item => item.uniqueId === editingPending);
+      if (!current) return prev;
+      const twin = prev.find(item => item.uniqueId === uniqueId && item.uniqueId !== editingPending);
+      const quantity = current.quantity + (twin?.quantity || 0);
+      const rest = prev.filter(item => item.uniqueId !== editingPending && item.uniqueId !== uniqueId);
+      return [...rest, {
+        ...current,
+        uniqueId,
+        selectedOptions: options,
+        note,
+        quantity,
+        lineTotal: unit * quantity,
+        basePrice: parseFloat(product.price || 0)
+      }];
+    });
+  };
+
+  const openPending = (item) => {
+    setEditingPending(item.uniqueId);
+    setNoteDraft(item.note || '');
+    setSelectedProductForModal({ ...item, ProductOptionGroups: item.ProductOptionGroups || [] });
+    setActiveOptions(item.selectedOptions || []);
+    setShowModal(true);
+  };
+
+  const shiftPending = (uniqueId, delta) => {
+    if (delta > 0) {
+      setPendingItems(prev => prev.map(item => (
+        item.uniqueId === uniqueId
+          ? { ...item, quantity: item.quantity + 1, lineTotal: item.lineTotal + (item.lineTotal / item.quantity) }
+          : item
+      )));
+      return;
+    }
+    handleRemovePending(uniqueId);
+  };
+
+  const closeOptions = () => {
+    setShowModal(false);
+    setSelectedProductForModal(null);
+    setEditingPending(null);
+  };
+
   const confirmOptionsAndAdd = () => {
     const product = selectedProductForModal;
     const options = activeOptions;
+    if (editingPending) {
+      applyPendingEdit(product, options);
+      setShowModal(false);
+      setSelectedProductForModal(null);
+      setEditingPending(null);
+      return;
+    }
     setShowModal(false);
     setSelectedProductForModal(null);
     stageOrWarn(product, options);
@@ -241,11 +379,12 @@ const Order = () => {
       const items = pendingItems.map(item => ({
         productId: item.id,
         quantity: item.quantity,
-        optionIds: (item.selectedOptions || []).map(opt => opt.id)
+        optionIds: (item.selectedOptions || []).map(opt => opt.id),
+        note: item.note || ''
       }));
       await api.post(`/orders/table/${tableId}/items`, {
         items,
-        confirmShortage: forceShort || pendingItems.some(item => item.allowShort)
+        confirmShortage: forceShort === true || pendingItems.some(item => item.allowShort)
       });
       setPendingItems([]);
       fetchData();
@@ -349,6 +488,26 @@ const Order = () => {
     else setPayAmount('');
   };
 
+  useEffect(() => {
+    if (tableId === 'fast') return undefined;
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      if (showCheckout) { setShowCheckout(false); return; }
+      if (showModal) { closeOptions(); return; }
+      if (stockWarn) { setStockWarn(null); return; }
+      navigate('/dashboard');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tableId, showCheckout, showModal, stockWarn, navigate]);
+
+  useNumpadKeys(showCheckout, {
+    onDigit: handleNumpad,
+    onDot: () => handleNumpad('.'),
+    onBackspace: handleNumpadBackspace,
+    onClear: handleNumpadClear
+  });
+
   const handleAmountChange = (e) => {
     setModalError('');
     setActiveInput('payAmount');
@@ -441,7 +600,7 @@ const Order = () => {
     item.selected_options = parsedOptions;
 
     const optsKey = parsedOptions.map(opt => opt.id).filter(id => id != null).sort((a, b) => a - b).join(',');
-    const key = `${item.product_id}-${item.status}-${optsKey}`;
+    const key = `${item.product_id}-${item.status}-${optsKey}-${String(item.note || '').trim()}`;
 
     if (!acc[key]) acc[key] = { ...item, totalQty: 0, sumPrice: 0, itemIds: [] };
     acc[key].itemIds.push(item.id);
@@ -450,6 +609,10 @@ const Order = () => {
 
     return acc;
   }, {}) || {};
+
+  if (tableId === 'fast') {
+    return <FastSaleDesk page onClose={() => navigate('/dashboard')} onPaid={() => navigate('/dashboard')} />;
+  }
 
   if (loading) return <div className="loading-screen">Yükleniyor...</div>;
 
@@ -461,11 +624,19 @@ const Order = () => {
           <h2 style={{ margin: 0, color: 'var(--primary-color)', fontSize: '20px' }}>
             {tableId === 'fast' ? '⚡ HIZLI KASA (GEL-AL)' : (order?.table_name || 'Masa')}
           </h2>
-          <button className="close-panel-btn" onClick={() => navigate('/dashboard')}>KAPAT</button>
+          <div className="receipt-actions">
+            {order?.id && tableId !== 'fast' && (
+              <>
+                <button type="button" className="receipt-side" onClick={() => navigate('/dashboard', { state: { moveFrom: { id: Number(tableId), name: order.table_name || 'Masa' } } })}>Masa taşı</button>
+                <button type="button" className="receipt-side" onClick={() => navigate('/dashboard', { state: { mergeFrom: { id: Number(tableId), name: order.table_name || 'Masa' } } })}>Masa birleştir</button>
+              </>
+            )}
+            <button className="close-panel-btn" onClick={() => navigate('/dashboard')}>KAPAT</button>
+          </div>
         </div>
 
         <div className="receipt-body">
-          <div ref={orderListRef} style={{ flex: 1, overflowY: 'auto', paddingRight: '5px' }}>
+          <div ref={orderListRef} className="receipt-scroll">
             <h3 className="section-title">İŞLENEN SİPARİŞLER</h3>
             {Object.keys(groupedOrderItems).length === 0 ? (
               <p style={{ color: '#444', fontSize: '12px', fontStyle: 'italic' }}>Kayıtlı sipariş yok.</p>
@@ -487,6 +658,7 @@ const Order = () => {
                           ↳ + {gItem.selected_options.map(o => o.name).join(', ')}
                         </span>
                       )}
+                      {gItem.note ? <span className="item-options-text">{gItem.note}</span> : null}
                     </div>
 
                     <div className="item-price-action">
@@ -517,22 +689,21 @@ const Order = () => {
                 <h3 className="section-title new-items-title">YENİ EKLENENLER</h3>
                 <ul className="order-list">
                   {pendingItems.map(item => (
-                    <li key={item.uniqueId} className="order-list-item pending-item-row">
+                    <PendingSwipe key={item.uniqueId} onOpen={() => openPending(item)} onShift={(delta) => shiftPending(item.uniqueId, delta)}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <span style={{ color: '#fff', fontSize: '13px', fontWeight: 'bold' }}>{item.quantity}x {item.name}</span>
-                        {/* Sepete (Yeni Eklenenlere) eklenen seçenekler */}
                         {item.selectedOptions && item.selectedOptions.length > 0 && (
                           <div style={{ fontSize: '11px', color: 'var(--accent)', paddingLeft: '10px' }}>
                             ↳ + {item.selectedOptions.map(o => o.name).join(', ')}
                           </div>
                         )}
+                        {item.note ? <div style={{ fontSize: '11px', color: '#aaa', paddingLeft: '10px' }}>{item.note}</div> : null}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
                         <strong style={{ color: 'var(--primary-color)' }}>₺{item.lineTotal.toFixed(2)}</strong>
-                        {/* Eksi butonuna artık uniqueId gönderiyoruz */}
                         <button className="minus-btn" onClick={() => handleRemovePending(item.uniqueId)}>-</button>
                       </div>
-                    </li>
+                    </PendingSwipe>
                   ))}
                 </ul>
               </>
@@ -554,7 +725,7 @@ const Order = () => {
                   <button className="send-order-btn pulse-anim" onClick={() => handleFastSaleCheckout('Kredi Kartı')} style={{ background: '#3498db', flex: 1, padding: '15px' }}>💳 KART ÇEK</button>
                 </div>
               ) : (
-                <button className="send-order-btn pulse-anim" onClick={handleSendPendingOrders}>🚀 GÖNDER</button>
+                <button className="send-order-btn pulse-anim" onClick={() => handleSendPendingOrders()}>🚀 GÖNDER</button>
               )
             ) : (
               order && remaining > 0 && order.OrderItems.length > 0 && (
@@ -739,11 +910,17 @@ const Order = () => {
 
             <div className="modal-header">
               <h3>{selectedProductForModal.name}</h3>
-              <p>Lütfen tercihlerinizi belirleyin</p>
+              <p>{editingPending ? 'Açıklama ve seçimler' : 'Lütfen tercihlerinizi belirleyin'}</p>
             </div>
 
             <div className="options-groups-container" style={{ overflowY: 'auto', padding: '10px 0', flex: 1 }}>
-              {selectedProductForModal.ProductOptionGroups.map(group => (
+              {editingPending && (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', color: '#888', fontSize: '12px', marginBottom: '14px' }}>
+                  AÇIKLAMA
+                  <textarea value={noteDraft} maxLength={200} onChange={(event) => setNoteDraft(event.target.value)} style={{ background: '#111', color: '#fff', border: '1px solid #333', borderRadius: '8px', padding: '10px', font: 'inherit', minHeight: '64px' }} />
+                </label>
+              )}
+              {(selectedProductForModal.ProductOptionGroups || []).map(group => (
                 <div key={group.id} className="option-group-section" style={{ marginBottom: '20px', background: '#111', padding: '15px', borderRadius: '10px', border: '1px solid #333' }}>
 
                   {/* Grup Başlığı (Zorunlu ise Kırmızı, Ekstra ise Mavi) */}
@@ -781,7 +958,7 @@ const Order = () => {
             </div>
 
             <div className="modal-actions" style={{ marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #333' }}>
-              <button className="cancel-btn" onClick={() => setShowModal(false)}>İptal</button>
+              <button className="cancel-btn" onClick={closeOptions}>İptal</button>
 
               {/* BÜYÜ BURADA: Seçimler geçerli değilse buton silik (disabled) olur! */}
               <button
@@ -795,7 +972,7 @@ const Order = () => {
                   color: isSelectionValid() ? 'var(--accent-ink)' : '#888'
                 }}
               >
-                {isSelectionValid() ? 'Siparişe Ekle' : 'Seçimleri Tamamlayın'}
+                {isSelectionValid() ? (editingPending ? 'Kaydet' : 'Siparişe Ekle') : 'Seçimleri Tamamlayın'}
               </button>
             </div>
 

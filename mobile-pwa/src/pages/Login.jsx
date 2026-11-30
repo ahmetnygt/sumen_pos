@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import BrandMark from '../components/BrandMark';
 import { clearBrand, readBrand, refreshBrand, writeBrand } from '../utils/brand';
+import { useNumpadKeys } from '../utils/numpadKeys';
 import './Login.css';
 
 const Login = () => {
@@ -141,6 +142,12 @@ const Login = () => {
       setLoading(false);
     }
   };
+
+  useNumpadKeys(!branches, {
+    onDigit: handleNumpad,
+    onBackspace: handleBackspace,
+    onClear: handleClear
+  });
 
   return (
     <div className="login-container">

@@ -4,7 +4,7 @@ const sequelize = require('../config/database');
 const Reservation = sequelize.define('Reservation', {
     id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
     branch_id: { type: DataTypes.INTEGER, allowNull: false },
-    table_id: { type: DataTypes.INTEGER, allowNull: false },
+    table_id: { type: DataTypes.INTEGER, allowNull: true },
     guest_name: { type: DataTypes.STRING(80), allowNull: false },
     phone: { type: DataTypes.STRING(30), allowNull: true, defaultValue: '' },
     party_size: { type: DataTypes.INTEGER, allowNull: false },
