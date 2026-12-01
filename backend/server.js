@@ -13,6 +13,7 @@ const { ensureOrderColumns } = require('./src/utils/ensureOrderColumns');
 const { ensureTableColumns } = require('./src/utils/ensureTableColumns');
 const { ensureCompanyColumns } = require('./src/utils/ensureCompanyColumns');
 const { ensureMenuColumns } = require('./src/utils/ensureMenuColumns');
+const { ensureInventoryColumns } = require('./src/utils/ensureInventoryColumns');
 
 const app = express();
 
@@ -79,6 +80,7 @@ sequelize.sync()
         await ensureTableColumns();
         await ensureCompanyColumns();
         await ensureMenuColumns();
+        await ensureInventoryColumns();
         await seedLocalDummy();
         server.listen(PORT, () => {
             console.log(`🚀 Sümen POS Backend ${PORT} portunda çalışıyor...`);

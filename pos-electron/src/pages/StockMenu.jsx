@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { MENU_ICONS, MenuGlyph, ProductMark } from '../components/menuIcons';
 import PhotoCrop from '../components/PhotoCrop';
+import StockCountPanel from '../components/StockCountPanel';
 import './StockMenu.css';
 
 const StockMenu = () => {
@@ -142,6 +143,7 @@ const StockMenu = () => {
                     <button className={activeTab === 'inventory' ? 'active' : ''} onClick={() => setActiveTab('inventory')}>📦 Stok</button>
                     <button className={activeTab === 'menu' ? 'active' : ''} onClick={() => setActiveTab('menu')}>🍹 Menü</button>
                     <button className={activeTab === 'recipes' ? 'active' : ''} onClick={() => setActiveTab('recipes')}>🔬 Reçeteler</button>
+                    <button className={activeTab === 'counts' ? 'active' : ''} onClick={() => setActiveTab('counts')}>Sayım</button>
                 </div>
             </header>
 
@@ -231,6 +233,8 @@ const StockMenu = () => {
                         </div>
                     </div>
                 )}
+
+                {activeTab === 'counts' && <StockCountPanel ingredients={ingredients} />}
 
                 {activeTab === 'recipes' && (
                     <div className="recipe-layout">
@@ -351,8 +355,10 @@ const StockMenu = () => {
                                 <input type="text" placeholder="Ad" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
                                 <input type="number" step="0.01" placeholder="Stok" value={formData.stock_amount || ''} onChange={e => setFormData({ ...formData, stock_amount: e.target.value })} required />
                                 <select value={formData.unit || 'cl'} onChange={e => setFormData({ ...formData, unit: e.target.value })}>
-                                    <option value="cl">cl</option><option value="adet">adet</option><option value="gr">gr</option><option value="kg">kg</option>
+                                    <option value="cl">cl</option><option value="adet">adet</option><option value="gr">gr</option><option value="kg">kg</option><option value="lt">lt</option>
                                 </select>
+                                <input type="number" step="0.01" min="0" placeholder="Paket/Şişe boyutu (opsiyonel)" value={formData.pack_size ?? ''} onChange={e => setFormData({ ...formData, pack_size: e.target.value })} />
+                                <input type="text" maxLength={40} placeholder="Bölge (örn. Bar)" value={formData.zone || ''} onChange={e => setFormData({ ...formData, zone: e.target.value })} />
                                 <input type="number" step="0.01" placeholder="Kritik" value={formData.critical_level || ''} onChange={e => setFormData({ ...formData, critical_level: e.target.value })} required />
                                 <button type="submit">Kaydet</button>
                             </form>

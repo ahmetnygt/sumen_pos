@@ -43,7 +43,7 @@ const Personnel = () => {
 
     const openCreate = () => {
         setEditingId(null);
-        setFormData({ role: 'Garson' });
+        setFormData({ role: 'Garson', can_count_stock: false });
         setShowModal(true);
     };
 
@@ -55,7 +55,8 @@ const Personnel = () => {
             pin: person.user_pin,
             password: '',
             role: person.role,
-            branch_id: person.branch_id || ''
+            branch_id: person.branch_id || '',
+            can_count_stock: person.role === 'Admin' || person.role === 'Kasa' || Boolean(person.can_count_stock)
         });
         setShowModal(true);
     };
@@ -67,7 +68,7 @@ const Personnel = () => {
             else await api.post('/users', formData);
             setShowModal(false);
             setEditingId(null);
-            setFormData({ role: 'Garson' });
+            setFormData({ role: 'Garson', can_count_stock: false });
             fetchUsers();
         } catch (error) {
             alert('Hata: ' + (error.response?.data?.message || error.message));
@@ -166,6 +167,16 @@ const Personnel = () => {
                                     ))}
                                 </select>
                             )}
+
+                            <label className="count-flag">
+                                <input
+                                    type="checkbox"
+                                    checked={formData.role === 'Admin' || formData.role === 'Kasa' || Boolean(formData.can_count_stock)}
+                                    disabled={formData.role === 'Admin' || formData.role === 'Kasa'}
+                                    onChange={e => setFormData({ ...formData, can_count_stock: e.target.checked })}
+                                />
+                                Stok Sayımı Yapabilir
+                            </label>
 
                             <button type="submit" className="submit-btn">Kaydet</button>
                         </form>

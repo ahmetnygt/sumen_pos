@@ -9,6 +9,7 @@ const User = sequelize.define('User', {
     user_pin: { type: DataTypes.STRING(4), allowNull: false },
     pass_pin: { type: DataTypes.STRING, allowNull: false },
     role: { type: DataTypes.ENUM('SuperAdmin', 'Admin', 'Kasa', 'Garson', 'Mutfak'), defaultValue: 'Garson' },
+    can_count_stock: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     company_id: { type: DataTypes.INTEGER, allowNull: true },
     branch_id: { type: DataTypes.INTEGER, allowNull: true }
 }, {

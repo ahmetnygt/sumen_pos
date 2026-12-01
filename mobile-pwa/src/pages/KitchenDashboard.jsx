@@ -228,6 +228,7 @@ const KitchenDashboard = () => {
     const cook = JSON.parse(localStorage.getItem('user') || '{}');
     const cookName = [cook.name, cook.surname].filter(Boolean).join(' ');
     const cookLine = [cookName, cook.branch_name].filter(Boolean).join(' · ');
+    const canCount = cook.role === 'Admin' || cook.role === 'Kasa' || cook.can_count_stock === true;
     const handleLogout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
@@ -368,6 +369,9 @@ const KitchenDashboard = () => {
                         </article>
                     ))}
                 </div>
+                {canCount && (
+                    <button type="button" className="sidebar-count" onClick={() => navigate('/stock-count')}>Stok Sayımı</button>
+                )}
                 <button type="button" className="sidebar-logout" onClick={handleLogout}>Çıkış</button>
             </aside>
 

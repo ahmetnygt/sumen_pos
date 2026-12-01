@@ -20,6 +20,7 @@ const publicUser = (user, company, branch) => ({
     name: user.name,
     surname: user.surname,
     role: user.role,
+    can_count_stock: user.role === 'Admin' || user.role === 'Kasa' || user.can_count_stock === true || user.can_count_stock === 1,
     company_id: company?.id || user.company_id || null,
     branch_id: branch?.id || null,
     company_name: company?.name || null,

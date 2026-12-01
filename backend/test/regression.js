@@ -11,7 +11,8 @@ for (const file of [dbFile, `${dbFile}-journal`, `${dbFile}-wal`, `${dbFile}-shm
 }
 
 const {
-    sequelize, Company, Branch, User, Table, Product, Ingredient, Recipe, BranchStock, Order, OrderItem, FloorDecoration, FloorSalon
+    sequelize, Company, Branch, User, Table, Product, Ingredient, Recipe, BranchStock, Order, OrderItem, FloorDecoration, FloorSalon,
+    StockMovement, SystemLog
 } = require('../src/models');
 const reservationController = require('../src/controllers/reservationController');
 const orderService = require('../src/services/orderService');
@@ -20,6 +21,7 @@ const branchController = require('../src/controllers/branchController');
 const userController = require('../src/controllers/userController');
 const reportController = require('../src/controllers/reportController');
 const tableController = require('../src/controllers/tableController');
+const stockCountController = require('../src/controllers/stockCountController');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -322,6 +324,81 @@ async function main() {
         params: { id: String(home.id) }
     });
     assert(last.statusCode === 400, 'son salon silinmemeli');
+
+    const countAdmin = await User.create({
+        name: 'Sayim', surname: 'Patron', user_pin: '6100', pass_pin: '6100', role: 'Admin',
+        company_id: company.id, branch_id: null
+    });
+    const whisky = await Ingredient.create({
+        name: 'Viski', unit: 'cl', company_id: company.id, stock_amount: 0, zone: 'Bar', pack_size: 70
+    });
+    const sugar = await Ingredient.create({
+        name: 'Seker', unit: 'kg', company_id: company.id, stock_amount: 0, zone: 'Mutfak'
+    });
+    await BranchStock.create({ branch_id: branch.id, ingredient_id: whisky.id, stock_amount: 100 });
+    await BranchStock.create({ branch_id: branch.id, ingredient_id: sugar.id, stock_amount: 40 });
+    const countApp = { get() { return null; } };
+    const waiterActor = {
+        id: waiter.id, role: 'Garson', company_id: company.id, branch_id: branch.id,
+        name: waiter.name, surname: waiter.surname
+    };
+    const adminActor = {
+        id: countAdmin.id, role: 'Admin', company_id: company.id, branch_id: branch.id,
+        name: countAdmin.name, surname: countAdmin.surname
+    };
+    const deniedCount = await invoke(stockCountController.create, {
+        app: countApp, user: waiterActor, body: {}
+    });
+    assert(deniedCount.statusCode === 403, 'yetkisiz garson sayım açamamalı');
+    await waiter.update({ can_count_stock: true });
+    const openedCount = await invoke(stockCountController.create, {
+        app: countApp, user: waiterActor, body: { zone: 'Bar', note: 'Gece' }
+    });
+    assert(openedCount.statusCode === 201 && openedCount.body.status === 'Taslak', 'yetkili garson sayım açmalı');
+    const savedCount = await invoke(stockCountController.saveItem, {
+        app: countApp,
+        user: waiterActor,
+        params: { id: String(openedCount.body.id) },
+        body: { ingredient_id: whisky.id, pack_count: 1, open_amount: 20 }
+    });
+    assert(savedCount.statusCode === 200 && savedCount.body.item.counted_amount === 90, 'şişe ve açık miktar toplanmalı');
+    const blind = await invoke(stockCountController.active, {
+        app: countApp, user: waiterActor, query: { blind: 'true' }
+    });
+    const blindText = JSON.stringify(blind.body);
+    assert(blind.statusCode === 200, 'kör sayım listesi dönmeli');
+    assert(
+        !blindText.includes('expected_amount') && !blindText.includes('diff_amount') && !blindText.includes('stock_amount'),
+        'kör sayım stok göstermemeli'
+    );
+    const waiterApprove = await invoke(stockCountController.approve, {
+        app: countApp, user: waiterActor, params: { id: String(openedCount.body.id) }
+    });
+    assert(waiterApprove.statusCode === 403, 'garson sayımı onaylayamamalı');
+    const submitted = await invoke(stockCountController.submit, {
+        app: countApp, user: waiterActor, params: { id: String(openedCount.body.id) }
+    });
+    assert(submitted.statusCode === 200 && submitted.body.status === 'Onay Bekliyor', 'sayım onaya gitmeli');
+    const shot = await Product.create({ name: 'Shot', price: 10, company_id: company.id, is_active: true });
+    await Recipe.create({ product_id: shot.id, option_id: null, ingredient_id: whisky.id, amount_used: 15 });
+    const countTable = await Table.create({ name: 'Sayim', branch_id: branch.id, status: 'Boş' });
+    await orderService.addItemToOrder(countTable.id, cashier.id, shot.id, 1, [], branch.id, company.id, true);
+    let whiskyRow = await BranchStock.findOne({ where: { branch_id: branch.id, ingredient_id: whisky.id } });
+    assert(Number(whiskyRow.stock_amount) === 85, 'onay öncesi satış stoğu düşürmeli');
+    const approved = await invoke(stockCountController.approve, {
+        app: countApp, user: adminActor, params: { id: String(openedCount.body.id) }
+    });
+    assert(approved.statusCode === 200 && approved.body.count.status === 'Tamamlandı', 'yönetici sayımı onaylamalı');
+    await whiskyRow.reload();
+    assert(Number(whiskyRow.stock_amount) === 75, 'onay sayılan değeri değil farkı işlemeli');
+    const sugarRow = await BranchStock.findOne({ where: { branch_id: branch.id, ingredient_id: sugar.id } });
+    assert(Number(sugarRow.stock_amount) === 40, 'sayılmayan hammadde durmalı');
+    const movement = await StockMovement.findOne({ where: { ingredient_id: whisky.id, type: 'sayim' } });
+    assert(movement && Number(movement.delta_amount) === -10, 'sayım hareketi farkı yazmalı');
+    const sugarMove = await StockMovement.count({ where: { ingredient_id: sugar.id } });
+    assert(sugarMove === 0, 'sayılmayan hammaddeye hareket yazılmamalı');
+    const countLog = await SystemLog.findOne({ where: { branch_id: branch.id, table_name: 'Stok Sayımı' } });
+    assert(countLog && countLog.message.includes('onaylandı'), 'sayım günlüğü oluşmalı');
 
     const reserveReq = {
         app: { get() { return null; } },

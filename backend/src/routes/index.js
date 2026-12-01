@@ -13,6 +13,7 @@ const brandRoutes = require('./brandRoutes');
 const branchRoutes = require('./branchRoutes');
 const shiftRoutes = require('./shiftRoutes');
 const reservationRoutes = require('./reservationRoutes');
+const stockCountRoutes = require('./stockCountRoutes');
 
 router.use('/auth', authRoutes);
 router.use('/menu', menuRoutes);
@@ -26,5 +27,6 @@ router.use('/companies', companyRoutes);
 router.use('/branches', branchRoutes);
 router.use('/shifts', shiftRoutes);
 router.use('/reservations', reservationRoutes);
+router.use('/stock-counts', stockCountRoutes);
 
 module.exports = router;

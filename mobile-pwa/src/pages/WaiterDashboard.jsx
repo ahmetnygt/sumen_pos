@@ -56,6 +56,15 @@ function MenuIcon({ name }) {
             </svg>
         );
     }
+    if (name === 'stock') {
+        return (
+            <svg {...common}>
+                <path d="M8 6h8l1 3H7l1-3z" />
+                <path d="M6 9h12v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V9z" />
+                <path d="M10 13h4" />
+            </svg>
+        );
+    }
     return (
         <svg {...common}>
             <path d="M10 7V5a2 2 0 0 1 2-2h7v18h-7a2 2 0 0 1-2-2v-2" />
@@ -82,6 +91,7 @@ const WaiterDashboard = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const user = JSON.parse(localStorage.getItem('user'));
+    const canCount = user?.role === 'Admin' || user?.role === 'Kasa' || user?.can_count_stock === true;
 
     useEffect(() => {
         const user = JSON.parse(localStorage.getItem('user'));
@@ -304,6 +314,12 @@ const WaiterDashboard = () => {
                             <MenuIcon name="history" />
                             <span>Geçmiş</span>
                         </button>
+                        {canCount && (
+                            <button type="button" className="menu-item" onClick={() => navigate('/stock-count')}>
+                                <MenuIcon name="stock" />
+                                <span>Stok Sayımı</span>
+                            </button>
+                        )}
                         <button type="button" className="menu-item menu-logout" onClick={handleLogout}>
                             <MenuIcon name="logout" />
                             <span>Çıkış</span>

@@ -14,31 +14,49 @@ exports.getAllIngredients = async (companyId, branchId) => {
     });
 };
 
-exports.createIngredient = async (data, branchId) => {
+function catalogFields(data) {
     const { stock_amount, ...catalog } = data;
     delete catalog.stock_amount;
+    if (Object.prototype.hasOwnProperty.call(data, 'pack_size')) {
+        if (data.pack_size === '' || data.pack_size == null) catalog.pack_size = null;
+        else {
+            const size = Number(data.pack_size);
+            if (!Number.isFinite(size) || size <= 0) throw new Error('Paket boyutu pozitif olmalıdır.');
+            catalog.pack_size = Math.round((size + Number.EPSILON) * 100) / 100;
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(data, 'zone')) {
+        const zone = String(data.zone || '').trim();
+        catalog.zone = zone ? zone.slice(0, 40) : null;
+    }
+    return catalog;
+}
+
+exports.createIngredient = async (data, branchId) => {
+    const stockAmount = data.stock_amount;
+    const catalog = catalogFields(data);
     const ingredient = await Ingredient.create(catalog);
     await BranchStock.create({
         branch_id: branchId,
         ingredient_id: ingredient.id,
-        stock_amount: stock_amount || 0
+        stock_amount: stockAmount || 0
     });
-    return { ...ingredient.toJSON(), stock_amount: parseFloat(stock_amount || 0) };
+    return { ...ingredient.toJSON(), stock_amount: parseFloat(stockAmount || 0) };
 };
 
 exports.updateIngredient = async (id, data, companyId, branchId) => {
     const ingredient = await Ingredient.findOne({ where: { id, company_id: companyId } });
     if (!ingredient) throw new Error('Hammadde bulunamadı.');
 
-    const { stock_amount, ...catalog } = data;
-    delete catalog.stock_amount;
+    const stockAmount = data.stock_amount;
+    const catalog = catalogFields(data);
     await ingredient.update(catalog);
-    if (stock_amount !== undefined) {
+    if (stockAmount !== undefined) {
         const [row] = await BranchStock.findOrCreate({
             where: { branch_id: branchId, ingredient_id: ingredient.id },
             defaults: { stock_amount: 0 }
         });
-        await row.update({ stock_amount });
+        await row.update({ stock_amount: stockAmount });
     }
     const row = await BranchStock.findOne({ where: { branch_id: branchId, ingredient_id: ingredient.id } });
     return { ...ingredient.toJSON(), stock_amount: row ? parseFloat(row.stock_amount) : 0 };

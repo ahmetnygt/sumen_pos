@@ -730,3 +730,286 @@
     font-weight: bold;
     cursor: pointer;
 }
+
+.count-desk {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.count-card,
+.count-start {
+    background: #111;
+    border: 1px solid #222;
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.count-start h3,
+.count-card h3,
+.count-head h3 {
+    margin: 0 0 6px;
+    color: var(--accent);
+}
+
+.count-start p,
+.count-head p {
+    margin: 0;
+    color: #888;
+    font-size: 13px;
+}
+
+.count-start-row,
+.count-head,
+.count-actions,
+.count-pack {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.count-start-row,
+.count-filters {
+    margin-top: 16px;
+}
+
+.count-filters {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.count-filters input {
+    flex: 1 1 220px;
+    min-width: 180px;
+    max-width: 320px;
+    background: #1a1a1a;
+    color: #fff;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-family: inherit;
+}
+
+.count-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.count-chips button {
+    background: #1a1a1a;
+    color: #ccc;
+    border: 1px solid #333;
+    border-radius: 999px;
+    padding: 8px 12px;
+    font-family: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.count-chips button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+}
+
+.count-start-row select,
+.count-start-row input,
+.count-table input,
+.count-table select {
+    background: #1a1a1a;
+    color: #fff;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-family: inherit;
+}
+
+.count-start-row input {
+    flex: 1;
+}
+
+.count-head {
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 16px;
+}
+
+.count-actions button,
+.count-table td button {
+    background: #1a1a1a;
+    color: #fff;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.count-actions button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+}
+
+.count-actions button:disabled,
+.count-table td button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.count-actions button.primary:disabled {
+    background: #1a1a1a;
+    color: #777;
+    border-color: #333;
+    opacity: 1;
+}
+
+.count-actions button.danger {
+    color: #ff8d8d;
+    border-color: #6e3030;
+}
+
+.count-table-wrap {
+    overflow-x: auto;
+}
+
+.count-entry {
+    width: 100%;
+    table-layout: fixed;
+}
+
+.count-entry th,
+.count-entry td {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.count-entry th:nth-child(1) { width: 22%; }
+.count-entry th:nth-child(2) { width: 12%; }
+.count-entry th:nth-child(3) { width: 14%; }
+.count-entry th:nth-child(4) { width: 12%; }
+.count-entry th:nth-child(5) { width: 24%; }
+.count-entry th:nth-child(6) { width: 8%; }
+.count-entry th:nth-child(7) { width: 8%; }
+
+.count-entry td:nth-child(5) > input,
+.count-entry .count-pack {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.count-entry .count-pack input {
+    flex: 1 1 64px;
+    width: auto;
+    min-width: 0;
+}
+
+.count-table input {
+    width: 88px;
+}
+
+.count-unit {
+    margin-left: 6px;
+    color: #777;
+    font-size: 12px;
+}
+
+.count-pack b {
+    min-width: 64px;
+    color: #fff;
+}
+
+.count-pack b:empty {
+    display: none;
+}
+
+.count-ask-box {
+    width: 420px;
+    max-width: 92vw;
+}
+
+.count-ask-box p,
+.count-review-meta {
+    margin: 0;
+    color: #ccc;
+    text-align: center;
+    line-height: 1.45;
+}
+
+.count-ask-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.count-ask-actions button {
+    flex: 1;
+    padding: 12px;
+    border-radius: 8px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.count-ask-actions .ghost {
+    background: #222;
+    color: #ddd;
+    border: 1px solid #444;
+}
+
+.count-ask-actions .go {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: none;
+}
+
+.count-ask-actions .danger {
+    background: transparent;
+    color: #ff8d8d;
+    border: 1px solid #6e3030;
+}
+
+.count-review-box {
+    width: min(920px, 94vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    padding-top: 46px;
+}
+
+.count-review-meta {
+    margin-bottom: 14px;
+}
+
+.count-review-scroll {
+    overflow: auto;
+}
+
+.diff-neg {
+    color: #ff6b6b;
+    font-weight: 800;
+}
+
+.diff-pos {
+    color: #3dd68c;
+    font-weight: 800;
+}
+
+.count-history-row {
+    cursor: pointer;
+}
+
+.past-detail {
+    margin-top: 16px;
+}
+
+.past-detail h4 {
+    margin: 0 0 10px;
+    color: #ccc;
+}

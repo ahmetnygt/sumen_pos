@@ -307,6 +307,19 @@
     text-transform: uppercase;
 }
 
+.sidebar-count {
+    margin: 12px 12px 0;
+    padding: 12px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: none;
+    border-radius: 8px;
+    font-weight: 800;
+    font-size: 14px;
+    cursor: pointer;
+    font-family: inherit;
+}
+
 .sidebar-logout {
     margin: 12px;
     padding: 12px;

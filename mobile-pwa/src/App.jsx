@@ -12,6 +12,7 @@ import WaiterOrder from './pages/WaiterOrder';
 import WaiterPending from './pages/WaiterPending';
 import WaiterHistory from './pages/WaiterHistory';
 import KitchenDashboard from './pages/KitchenDashboard';
+import StockCount from './pages/StockCount';
 
 function SocketBridge() {
   const location = useLocation();
@@ -97,6 +98,7 @@ function App() {
           <Route path="/waiter-order/:tableId" element={<WaiterOrder />} />
 
           <Route path="/kitchen-dashboard" element={<KitchenDashboard />} />
+          <Route path="/stock-count" element={<StockCount />} />
         </Routes>
       </Router>
     </>

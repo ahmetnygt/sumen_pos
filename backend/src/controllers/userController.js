@@ -3,6 +3,23 @@ const { User, Branch, Order } = require('../models');
 const ROLES = ['Admin', 'Kasa', 'Garson', 'Mutfak'];
 const PIN = /^\d{4}$/;
 
+function canCountStock(role, value) {
+    if (role === 'Admin' || role === 'Kasa') return true;
+    return value === true || value === 1 || value === 'true';
+}
+
+function publicStaff(user) {
+    return {
+        id: user.id,
+        name: user.name,
+        surname: user.surname,
+        user_pin: user.user_pin,
+        role: user.role,
+        can_count_stock: canCountStock(user.role, user.can_count_stock),
+        branch_id: user.branch_id
+    };
+}
+
 const safeUser = {
     attributes: { exclude: ['pass_pin'] }
 };
@@ -49,20 +66,14 @@ exports.createUser = async (req, res) => {
             user_pin: String(pin),
             pass_pin: String(password),
             role,
+            can_count_stock: canCountStock(role, req.body.can_count_stock),
             company_id: req.user.company_id,
             branch_id: assignedBranch ? assignedBranch.id : null
         });
 
         res.status(201).json({
             message: 'Personel eklendi.',
-            user: {
-                id: user.id,
-                name: user.name,
-                surname: user.surname,
-                user_pin: user.user_pin,
-                role: user.role,
-                branch_id: user.branch_id
-            }
+            user: publicStaff(user)
         });
     } catch (error) {
         console.error("VERİTABANI KAYIT HATASI:", error);
@@ -107,6 +118,9 @@ exports.updateUser = async (req, res) => {
             surname: surname || user.surname,
             user_pin: nextPin,
             role: nextRole,
+            can_count_stock: req.body.can_count_stock === undefined
+                ? canCountStock(nextRole, user.can_count_stock)
+                : canCountStock(nextRole, req.body.can_count_stock),
             branch_id: branchId
         };
         if (password) patch.pass_pin = String(password);
@@ -114,14 +128,7 @@ exports.updateUser = async (req, res) => {
 
         res.status(200).json({
             message: 'Personel güncellendi.',
-            user: {
-                id: user.id,
-                name: user.name,
-                surname: user.surname,
-                user_pin: user.user_pin,
-                role: user.role,
-                branch_id: user.branch_id
-            }
+            user: publicStaff(user)
         });
     } catch (error) {
         console.error('Personel güncellenemedi:', error);

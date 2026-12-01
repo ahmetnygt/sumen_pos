@@ -20,6 +20,9 @@ const OrderPayment = require('./OrderPayment');
 const Shift = require('./Shift');
 const SystemLog = require('./SystemLog');
 const Reservation = require('./Reservation');
+const StockCount = require('./StockCount');
+const StockCountItem = require('./StockCountItem');
+const StockMovement = require('./StockMovement');
 
 // ---------------- İLİŞKİLER (RELATIONS) ----------------
 
@@ -128,6 +131,27 @@ OrderItem.belongsTo(User, { foreignKey: 'user_id' });
 User.hasMany(OrderPayment, { foreignKey: 'user_id' });
 OrderPayment.belongsTo(User, { foreignKey: 'user_id' });
 
+Branch.hasMany(StockCount, { foreignKey: 'branch_id' });
+StockCount.belongsTo(Branch, { foreignKey: 'branch_id' });
+User.hasMany(StockCount, { foreignKey: 'started_by', as: 'StartedCounts' });
+StockCount.belongsTo(User, { foreignKey: 'started_by', as: 'Starter' });
+User.hasMany(StockCount, { foreignKey: 'approved_by', as: 'ApprovedCounts' });
+StockCount.belongsTo(User, { foreignKey: 'approved_by', as: 'Approver' });
+
+StockCount.hasMany(StockCountItem, { foreignKey: 'stock_count_id' });
+StockCountItem.belongsTo(StockCount, { foreignKey: 'stock_count_id' });
+Ingredient.hasMany(StockCountItem, { foreignKey: 'ingredient_id' });
+StockCountItem.belongsTo(Ingredient, { foreignKey: 'ingredient_id' });
+User.hasMany(StockCountItem, { foreignKey: 'counted_by', as: 'CountedItems' });
+StockCountItem.belongsTo(User, { foreignKey: 'counted_by', as: 'Counter' });
+
+Branch.hasMany(StockMovement, { foreignKey: 'branch_id' });
+StockMovement.belongsTo(Branch, { foreignKey: 'branch_id' });
+Ingredient.hasMany(StockMovement, { foreignKey: 'ingredient_id' });
+StockMovement.belongsTo(Ingredient, { foreignKey: 'ingredient_id' });
+User.hasMany(StockMovement, { foreignKey: 'user_id' });
+StockMovement.belongsTo(User, { foreignKey: 'user_id' });
+
 // Tüm modelleri dışarı aktar
 module.exports = {
     sequelize,
@@ -149,5 +173,8 @@ module.exports = {
     OrderPayment,
     Shift,
     SystemLog,
-    Reservation
+    Reservation,
+    StockCount,
+    StockCountItem,
+    StockMovement
 };

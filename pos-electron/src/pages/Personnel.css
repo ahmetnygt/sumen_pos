@@ -117,6 +117,22 @@
     box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
+.count-flag {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #ddd;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.hr-modal-box .count-flag input {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
 .submit-btn {
     background: var(--accent);
     color: var(--accent-ink);

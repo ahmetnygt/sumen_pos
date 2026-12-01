@@ -1,5 +1,39 @@
 const jwt = require('jsonwebtoken');
+const { User } = require('../models');
 require('dotenv').config();
+
+function deny(status, message) {
+    const error = new Error(message);
+    error.status = status;
+    return error;
+}
+
+async function loadStockCounter(req) {
+    if (!req.user?.id || !req.user.company_id || !req.user.branch_id) {
+        throw deny(403, 'Bu işlem için bir şube seçmelisiniz.');
+    }
+    const user = await User.findByPk(req.user.id);
+    if (!user || Number(user.company_id) !== Number(req.user.company_id)) {
+        throw deny(403, 'Erişim reddedildi.');
+    }
+    if (user.role !== 'Admin' && Number(user.branch_id) !== Number(req.user.branch_id)) {
+        throw deny(403, 'Bu şubede sayım yapamazsınız.');
+    }
+    const flagged = user.can_count_stock === true || user.can_count_stock === 1;
+    const allowed = user.role === 'Admin' || user.role === 'Kasa'
+        || ((user.role === 'Garson' || user.role === 'Mutfak') && flagged);
+    if (!allowed) throw deny(403, 'Stok sayımı için yetkiniz yok.');
+    return user;
+}
+
+async function loadStockAdmin(req) {
+    const user = await loadStockCounter(req);
+    if (user.role !== 'Admin') throw deny(403, 'Bu işlem yalnız yöneticiye açıktır.');
+    return user;
+}
+
+exports.loadStockCounter = loadStockCounter;
+exports.loadStockAdmin = loadStockAdmin;
 
 exports.verifyToken = (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -32,6 +66,24 @@ exports.requireBranch = (req, res, next) => {
         return res.status(403).json({ message: 'Bu işlem için bir şube seçmelisiniz.' });
     }
     next();
+};
+
+exports.requireStockCountAccess = async (req, res, next) => {
+    try {
+        req.stockUser = await loadStockCounter(req);
+        next();
+    } catch (error) {
+        res.status(error.status || 403).json({ message: error.message });
+    }
+};
+
+exports.requireStockAdmin = async (req, res, next) => {
+    try {
+        req.stockUser = await loadStockAdmin(req);
+        next();
+    } catch (error) {
+        res.status(error.status || 403).json({ message: error.message });
+    }
 };
 
 exports.requireCompany = (req, res, next) => {
