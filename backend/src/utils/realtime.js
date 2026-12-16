@@ -5,4 +5,10 @@ function emitBranch(req, event, payload) {
     io.to(`branch-${branchId}`).emit(event, payload);
 }
 
-module.exports = { emitBranch };
+function emitUser(req, userId, event, payload) {
+    const io = req.app.get('io');
+    if (!io || !userId) return;
+    io.to(`user-${userId}`).emit(event, payload);
+}
+
+module.exports = { emitBranch, emitUser };

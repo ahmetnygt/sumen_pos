@@ -90,7 +90,7 @@ const Personnel = () => {
             <header className="personnel-header">
                 <div className="header-left">
                     <button onClick={() => navigate('/admin')} className="back-btn">⬅ Geri</button>
-                    <h2>İNSAN KAYNAKLARI & YETKİLENDİRME</h2>
+                    <h2>PERSONEL YÖNETİMİ</h2>
                 </div>
                 <button className="add-btn" onClick={openCreate}>+ Yeni Personel</button>
             </header>

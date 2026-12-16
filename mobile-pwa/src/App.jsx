@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { HashRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
-import { Toaster, toast } from 'react-hot-toast';
+import { Toaster } from 'react-hot-toast';
 import { io } from 'socket.io-client';
 import api from './services/api';
 import { applyBrand, readBrand, refreshBrand } from './utils/brand';
+import { PwaBanners } from './components/ReadyNotice';
+import { showReadyNotice } from './utils/readyBus';
 
 // Sayfalarımızı içe aktarıyoruz (Bunları pos-electron'dan kopyalayıp pages klasörüne atacaksın)
 import Login from './pages/Login';
@@ -13,6 +15,7 @@ import WaiterPending from './pages/WaiterPending';
 import WaiterHistory from './pages/WaiterHistory';
 import KitchenDashboard from './pages/KitchenDashboard';
 import StockCount from './pages/StockCount';
+import GoodsReceipt from './pages/GoodsReceipt';
 
 function SocketBridge() {
   const location = useLocation();
@@ -27,10 +30,15 @@ function SocketBridge() {
   }, []);
 
   useEffect(() => {
-    if ('Notification' in window && Notification.permission !== 'granted') {
-      Notification.requestPermission();
-    }
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onMessage = (event) => {
+      if (event.data?.type === 'orderReadyToServe') showReadyNotice(event.data.payload);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
 
+  useEffect(() => {
     const token = localStorage.getItem('token');
     if (!token) {
       socketRef.current?.disconnect();
@@ -46,27 +54,7 @@ function SocketBridge() {
     const socket = io(backendUrl, { auth: { token } });
     socketRef.current = socket;
 
-    socket.on('orderReadyToServe', (data) => {
-      toast.success(
-        <div>
-          <strong style={{ fontSize: '16px' }}>{data.title}</strong><br />
-          <span style={{ fontSize: '13px' }}>{data.message}</span>
-        </div>,
-        {
-          duration: 6000,
-          position: 'top-center',
-          style: { background: '#111', color: '#fff', border: '1px solid var(--accent)' },
-          iconTheme: { primary: 'var(--accent)', secondary: 'var(--accent-ink)' }
-        }
-      );
-
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification(data.title || 'Sipariş hazır', {
-          body: data.message || data.itemName || '',
-          icon: '/favicon.svg'
-        });
-      }
-    });
+    socket.on('orderReadyToServe', showReadyNotice);
   }, [location.pathname]);
 
   return null;
@@ -82,8 +70,9 @@ function App() {
 
   return (
     <>
-      <Toaster />
+      <Toaster containerClassName="ready-toaster" />
       <Router>
+        <PwaBanners />
         <SocketBridge />
         <Routes>
           {/* Garson önce Login ekranına düşer */}
@@ -99,6 +88,7 @@ function App() {
 
           <Route path="/kitchen-dashboard" element={<KitchenDashboard />} />
           <Route path="/stock-count" element={<StockCount />} />
+          <Route path="/goods-receipt" element={<GoodsReceipt />} />
         </Routes>
       </Router>
     </>

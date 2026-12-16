@@ -21,7 +21,7 @@ function frameOf(image, zoom, pan, frame) {
     };
 }
 
-export default function PhotoCrop({ src, onCancel, onConfirm }) {
+export default function PhotoCrop({ src, onCancel, onConfirm, onError }) {
     const imgRef = useRef(null);
     const frameRef = useRef(null);
     const drag = useRef(null);
@@ -68,7 +68,7 @@ export default function PhotoCrop({ src, onCancel, onConfirm }) {
         try {
             onConfirm(encodeJpeg(canvas));
         } catch (error) {
-            alert(error.message);
+            onError(error.message);
         }
     };
 

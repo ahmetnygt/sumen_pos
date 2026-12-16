@@ -8,6 +8,8 @@ import Dashboard from './pages/Dashboard';
 import Order from './pages/Order';
 import AdminPanel from './pages/AdminPanel';
 import StockMenu from './pages/StockMenu';
+import StockCountPage from './pages/StockCountPage';
+import GoodsReceipt from './pages/GoodsReceipt';
 import Personnel from './pages/Personnel';
 import Reports from './pages/Reports';
 import SuperAdmin from './pages/SuperAdmin';
@@ -66,6 +68,8 @@ function CashierGate() {
         <Route path="/order/:tableId" element={<Order />} />
         <Route path="/admin" element={<AdminPanel />} />
         <Route path="/stock-menu" element={<StockMenu />} />
+        <Route path="/stock-count" element={<StockCountPage />} />
+        <Route path="/goods-receipt" element={<GoodsReceipt />} />
         <Route path="/personnel" element={<Personnel />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/super-admin" element={<SuperAdmin />} />

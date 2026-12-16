@@ -1,0 +1,329 @@
+.gr-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: #050505;
+    color: #fff;
+    font-family: 'Montserrat', sans-serif;
+    display: flex;
+    flex-direction: column;
+}
+
+.gr-page.gr-open {
+    padding-bottom: 88px;
+}
+
+.gr-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    background: #111;
+    border-bottom: 1px solid #222;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.gr-top h1 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--accent);
+}
+
+.gr-top button,
+.gr-new,
+.gr-add,
+.gr-bar button,
+.gr-add-actions button,
+.gr-dialog-actions button,
+.gr-line-side button {
+    font-family: inherit;
+    font-weight: 800;
+    border-radius: 10px;
+    cursor: pointer;
+}
+
+.gr-top button {
+    background: transparent;
+    color: #fff;
+    border: 1px solid #333;
+    padding: 8px 12px;
+}
+
+.gr-actions {
+    display: flex;
+    justify-content: flex-end;
+    padding: 12px 16px 0;
+}
+
+.gr-new,
+.gr-add {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: none;
+    padding: 12px 14px;
+}
+
+.gr-add {
+    margin: 0 16px 12px;
+}
+
+.gr-empty,
+.gr-muted {
+    margin: 0;
+    color: #888;
+}
+
+.gr-empty {
+    min-height: 40vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+}
+
+.gr-list,
+.gr-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px 24px;
+}
+
+.gr-card,
+.gr-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    background: #111;
+    color: #fff;
+    border: 1px solid #242424;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-family: inherit;
+}
+
+.gr-card strong,
+.gr-card em,
+.gr-line strong,
+.gr-line em,
+.gr-card-side small {
+    display: block;
+}
+
+.gr-card em,
+.gr-line em,
+.gr-card-side small {
+    color: #888;
+    font-style: normal;
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+.gr-card-side,
+.gr-line-side {
+    text-align: right;
+    flex: 0 0 auto;
+}
+
+.gr-card-side b,
+.gr-line-side b {
+    color: var(--accent);
+}
+
+.gr-line-side {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.gr-line-side button {
+    background: transparent;
+    color: #e63946;
+    border: none;
+    font-size: 16px;
+    padding: 4px 6px;
+}
+
+.gr-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px;
+}
+
+.gr-form label,
+.gr-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    color: #bbb;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.gr-form input {
+    background: #141414;
+    color: #fff;
+    border: 1px solid #333;
+    border-radius: 10px;
+    padding: 12px;
+    font-family: inherit;
+    font-size: 16px;
+    color-scheme: dark;
+}
+
+.gr-form input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.gr-form input:disabled {
+    opacity: 0.65;
+}
+
+.gr-field small,
+.gr-form small {
+    color: #888;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.gr-pick-list {
+    max-height: 220px;
+    overflow: auto;
+    background: #141414;
+    border: 1px solid #333;
+    border-radius: 10px;
+}
+
+.gr-pick-list p {
+    margin: 0;
+    padding: 12px;
+    color: #888;
+    font-weight: 500;
+}
+
+.gr-pick-list button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: #fff;
+    border: none;
+    border-bottom: 1px solid #222;
+    border-radius: 0;
+    padding: 12px;
+    font-family: inherit;
+    font-size: 15px;
+}
+
+.gr-add-form {
+    padding-top: 0;
+}
+
+.gr-add-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.gr-add-actions button,
+.gr-bar button,
+.gr-dialog-actions button {
+    flex: 1;
+    padding: 14px 8px;
+    background: #1b1b1b;
+    color: #fff;
+    border: 1px solid #333;
+}
+
+.gr-add-actions button.on,
+.gr-bar button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: none;
+}
+
+.gr-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: #161616;
+    border-top: 1px solid #333;
+    z-index: 3;
+}
+
+.gr-bar span {
+    font-weight: 800;
+    font-size: 13px;
+}
+
+.gr-bar div {
+    display: flex;
+    gap: 8px;
+}
+
+.gr-bar button.danger,
+.gr-dialog-actions button.danger {
+    background: #e63946;
+    color: #fff;
+    border: none;
+}
+
+.gr-bar button:disabled,
+.gr-add:disabled,
+.gr-add-actions button:disabled {
+    opacity: 0.45;
+}
+
+.gr-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.85);
+}
+
+.gr-dialog-card {
+    width: min(420px, 100%);
+    background: #111;
+    border: 2px solid var(--accent);
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.gr-dialog-card h2 {
+    margin: 0;
+    text-align: center;
+    font-size: 20px;
+}
+
+.gr-dialog-card p {
+    margin: 10px 0 0;
+    text-align: center;
+    color: #ccc;
+    line-height: 1.45;
+}
+
+.gr-dialog-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.gr-dialog-actions button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: none;
+}

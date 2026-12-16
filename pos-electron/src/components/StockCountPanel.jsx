@@ -27,7 +27,8 @@ function diffClass(value) {
     return '';
 }
 
-export default function StockCountPanel({ ingredients = [] }) {
+export default function StockCountPanel({ ingredients = [], mode = 'entry' }) {
+    const entry = mode === 'entry';
     const [session, setSession] = useState(null);
     const [catalog, setCatalog] = useState([]);
     const [history, setHistory] = useState([]);
@@ -201,9 +202,12 @@ export default function StockCountPanel({ ingredients = [] }) {
         return Number(draft.pack_count || 0) * Number(row.pack_size) + Number(draft.open_amount || 0);
     };
 
+    const drafting = entry && session?.status === 'Taslak';
+    const waiting = entry && session && session.status !== 'Taslak';
+
     return (
         <div className="count-desk">
-            {!session && (
+            {entry && !session && (
                 <form className="count-start" onSubmit={start}>
                     <h3>Sayım Başlat</h3>
                     <p>Tek taslak açılır, kalem buradan veya telefondan girilir. Bölge başlangıç filtresidir. Onay stoğu fark kadar değiştirir.</p>
@@ -218,7 +222,20 @@ export default function StockCountPanel({ ingredients = [] }) {
                 </form>
             )}
 
-            {session && (
+            {waiting && (
+                <section className="count-card">
+                    <h3>{session.status}</h3>
+                    <p>Sayım onay bekliyor.</p>
+                </section>
+            )}
+
+            {!entry && !session && (
+                <section className="count-card">
+                    <h3>Açık sayım yok</h3>
+                </section>
+            )}
+
+            {(drafting || (!entry && session)) && (
                 <section className="count-card">
                     <div className="count-head">
                         <div>
@@ -231,14 +248,16 @@ export default function StockCountPanel({ ingredients = [] }) {
                             </p>
                         </div>
                         <div className="count-actions">
-                            {session.status === 'Taslak' && (
+                            {drafting && (
                                 <button type="button" className="primary" disabled={busy || counted < 1} onClick={() => act('submit', { title: 'Onaya gönder', message: 'Sayım yönetici incelemesine gider. Onaylanana veya taslağa dönene kadar personel düzenleyemez.', confirmLabel: 'Onaya Gönder' })}>Onaya Gönder</button>
                             )}
-                            {session.status === 'Onay Bekliyor' && (
+                            {!entry && session.status === 'Onay Bekliyor' && (
                                 <button type="button" disabled={busy} onClick={() => act('reopen')}>Tekrar Sayıma Gönder</button>
                             )}
-                            <button type="button" className="danger" disabled={busy} onClick={() => act('cancel', { title: 'Sayımı iptal et', message: 'Taslak kapanır. Stok değişmez.', confirmLabel: 'İptal Et', danger: true })}>İptal Et</button>
-                            {session.status === 'Onay Bekliyor' && (
+                            {(drafting || !entry) && (
+                                <button type="button" className="danger" disabled={busy} onClick={() => act('cancel', { title: 'Sayımı iptal et', message: 'Taslak kapanır. Stok değişmez.', confirmLabel: 'İptal Et', danger: true })}>İptal Et</button>
+                            )}
+                            {!entry && session.status === 'Onay Bekliyor' && (
                                 <button type="button" className="primary" disabled={busy || counted < 1} onClick={() => act('approve', { title: 'Stoka işle', message: 'Farklar mevcut stoka eklenir. Sayılan miktar stoğun yerine yazılmaz.', confirmLabel: 'Onayla ve Stoka İşle' })}>Onayla ve Stoka İşle</button>
                             )}
                         </div>
@@ -266,7 +285,7 @@ export default function StockCountPanel({ ingredients = [] }) {
                                     <th>Beklenen</th>
                                     <th>Sayılan</th>
                                     <th>Fark</th>
-                                    <th></th>
+                                    {drafting && <th></th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -280,24 +299,26 @@ export default function StockCountPanel({ ingredients = [] }) {
                                             <td>{row.item?.counted_by_name || '—'}</td>
                                             <td>{money(expected)}</td>
                                             <td>
-                                                {row.pack_size ? (
+                                                {drafting && row.pack_size ? (
                                                     <span className="count-pack">
                                                         <input type="number" min="0" step="0.01" value={draft.pack_count} onChange={event => setDraft(row.id, { pack_count: event.target.value })} />
                                                         <span>x {money(row.pack_size)}</span>
                                                         <input type="number" min="0" step="0.01" value={draft.open_amount} onChange={event => setDraft(row.id, { open_amount: event.target.value })} />
                                                         <b>{preview(row) == null ? '' : money(preview(row))}</b>
                                                     </span>
-                                                ) : (
+                                                ) : drafting ? (
                                                     <input type="number" min="0" step="0.01" value={draft.counted_amount ?? ''} onChange={event => setDraft(row.id, { counted_amount: event.target.value })} />
+                                                ) : (
+                                                    row.item ? money(row.item.counted_amount) : '—'
                                                 )}
                                             </td>
                                             <td className={diffClass(row.item?.diff_amount)}>{row.item ? signed(row.item.diff_amount) : '—'}</td>
-                                            <td><button type="button" disabled={busy} onClick={() => saveRow(row)}>Kaydet</button></td>
+                                            {drafting && <td><button type="button" disabled={busy} onClick={() => saveRow(row)}>Kaydet</button></td>}
                                         </tr>
                                     );
                                 })}
                                 {visible.length === 0 && (
-                                    <tr><td colSpan="7">Bu filtrede hammadde yok.</td></tr>
+                                    <tr><td colSpan={drafting ? 7 : 6}>Bu filtrede hammadde yok.</td></tr>
                                 )}
                             </tbody>
                         </table>
@@ -305,6 +326,7 @@ export default function StockCountPanel({ ingredients = [] }) {
                 </section>
             )}
 
+            {!entry && (
             <section className="count-card">
                 <h3>Geçmiş Sayımlar</h3>
                 <div className="count-table-wrap">
@@ -335,6 +357,7 @@ export default function StockCountPanel({ ingredients = [] }) {
                     </table>
                 </div>
             </section>
+            )}
 
             {past && (
                 <div className="modal-overlay" onClick={() => setPast(null)}>

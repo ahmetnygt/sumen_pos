@@ -6,6 +6,18 @@ import PhotoCrop from '../components/PhotoCrop';
 import StockCountPanel from '../components/StockCountPanel';
 import './StockMenu.css';
 
+function formatUnitPrice(value) {
+    if (value == null || value === '') return '—';
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return '—';
+    const scaled = Math.round((amount + Number.EPSILON) * 10000) / 10000;
+    if (Number.isInteger(scaled)) return String(scaled);
+    const trimmed = scaled.toFixed(4).replace(/0+$/, '');
+    const fraction = trimmed.split('.')[1] || '';
+    if (fraction.length < 2) return scaled.toFixed(2);
+    return trimmed;
+}
+
 const StockMenu = () => {
     const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState('inventory');
@@ -19,6 +31,7 @@ const StockMenu = () => {
     const [formData, setFormData] = useState({});
     const [selectedCategoryId, setSelectedCategoryId] = useState(null);
     const [cropSrc, setCropSrc] = useState(null);
+    const [dialog, setDialog] = useState(null);
 
     useEffect(() => { fetchData(); }, []);
 
@@ -78,13 +91,28 @@ const StockMenu = () => {
         }
     };
 
-    const handleDelete = async (url, id) => {
-        if (!window.confirm('Bu veriyi silmek istediğinize emin misiniz? Geri dönüşü yok!')) return;
-        try {
-            await api.delete(`${url}/${id}`);
-            fetchData();
-            if (activeTab === 'recipes') setSelectedProduct(null);
-        } catch (error) { alert('Silme başarısız: ' + (error.response?.data?.message || error.message)); }
+    const explainFailure = (error) => {
+        const raw = error.response?.data?.message || error.message || '';
+        if (raw.includes('formülünde')) return 'Bu hammadde bir reçetede kullanılıyor. Önce reçeteden çıkar.';
+        if (raw.includes('kategoride ürünler')) return 'Bu kategoride ürün var. Önce ürünleri sil.';
+        if (raw.includes('Açık satışı')) return 'Ürünün açık adisyonu var. Satış kapanınca tekrar dene.';
+        return raw || 'İşlem tamamlanamadı.';
+    };
+
+    const askDelete = (copy, run) => {
+        setDialog({ title: copy.title, message: copy.message, confirmLabel: 'Sil', danger: true, run });
+    };
+
+    const handleDelete = (url, id, copy) => {
+        askDelete(copy, async () => {
+            try {
+                await api.delete(`${url}/${id}`);
+                fetchData();
+                if (activeTab === 'recipes') setSelectedProduct(null);
+            } catch (error) {
+                setDialog({ title: 'Silinemedi', message: explainFailure(error) });
+            }
+        });
     };
 
     const handleFormSubmit = async (e, url) => {
@@ -98,22 +126,29 @@ const StockMenu = () => {
             setShowModal(null);
             setFormData({});
             fetchData();
-        } catch (error) { alert('Hata: ' + (error.response?.data?.message || error.message)); }
+        } catch (error) {
+            setDialog({ title: 'Kaydedilemedi', message: explainFailure(error) });
+        }
     };
 
     const handleRecipeSubmit = async (e) => {
         e.preventDefault();
         try {
-            // Seçenek (Opsiyon) reçetesi mi yoksa Ana ürün reçetesi mi olduğunu formData ile yolluyoruz
             await api.post('/inventory/recipes', {
                 product_id: selectedProduct.id,
                 ...formData
             });
             setShowModal(null);
-            handleRecipeSelect(selectedProduct); // Reçete listesini ekranda anında yenile
+            handleRecipeSelect(selectedProduct);
         } catch (err) {
-            alert("Hata: " + (err.response?.data?.message || err.message));
+            setDialog({ title: 'Eklenemedi', message: explainFailure(err) });
         }
+    };
+
+    const runDialog = async () => {
+        const job = dialog?.run;
+        setDialog(null);
+        if (job) await job();
     };
 
     const closeModal = () => {
@@ -130,7 +165,37 @@ const StockMenu = () => {
         setCropSrc(URL.createObjectURL(file));
     };
 
+    useEffect(() => {
+        if (!dialog) return undefined;
+        const onKey = (event) => {
+            if (event.key === 'Escape') setDialog(null);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [dialog]);
+
     const visibleProducts = products.filter(prod => String(prod.Category?.id || prod.category_id) === String(selectedCategoryId));
+
+    const branchUnitCost = (ingredientId) => {
+        const row = ingredients.find(item => Number(item.id) === Number(ingredientId));
+        if (!row || row.avg_unit_cost == null || row.avg_unit_cost === '') return null;
+        const amount = Number(row.avg_unit_cost);
+        return Number.isFinite(amount) ? amount : null;
+    };
+
+    const recipeCost = (lines) => {
+        if (!lines.length) return 0;
+        let total = 0;
+        for (const line of lines) {
+            const unit = branchUnitCost(line.ingredient_id);
+            if (unit == null) return null;
+            total += Number(line.amount_used) * unit;
+        }
+        return Math.round((total + Number.EPSILON) * 100) / 100;
+    };
+
+    const baseRecipe = currentRecipe.filter(line => line.option_id == null);
+    const baseCost = recipeCost(baseRecipe);
 
     return (
         <div className="stock-menu-layout">
@@ -154,17 +219,18 @@ const StockMenu = () => {
                             <button className="add-btn" onClick={() => { setFormData({ unit: 'cl' }); setShowModal('ingredient'); }}>+ Yeni Hammadde</button>
                         </div>
                         <table className="luxury-table">
-                            <thead><tr><th>Ad</th><th>Güncel Stok</th><th>Birim</th><th>Kritik</th><th>İşlem</th></tr></thead>
+                            <thead><tr><th>Ad</th><th>Güncel Stok</th><th>Birim fiyat</th><th>Birim</th><th>Kritik</th><th>İşlem</th></tr></thead>
                             <tbody>
                                 {ingredients.map(ing => (
                                     <tr key={ing.id} className={ing.stock_amount <= ing.critical_level ? 'warning' : ''}>
                                         <td>{ing.name}</td>
                                         <td>{ing.stock_amount}</td>
+                                        <td>{formatUnitPrice(ing.avg_unit_cost)}</td>
                                         <td>{ing.unit}</td>
                                         <td>{ing.critical_level}</td>
                                         <td>
                                             <button className="edit-icon" onClick={() => { setFormData(ing); setShowModal('ingredient'); }}>✎</button>
-                                            <button className="delete-icon" onClick={() => handleDelete('/inventory/ingredients', ing.id)}>✕</button>
+                                            <button className="delete-icon" onClick={() => handleDelete('/inventory/ingredients', ing.id, { title: 'Hammaddeyi sil', message: `${ing.name} ve bu şubedeki stoku silinir. Reçetede geçiyorsa silinmez.` })}>✕</button>
                                         </td>
                                     </tr>
                                 ))}
@@ -193,7 +259,7 @@ const StockMenu = () => {
                                         </span>
                                         <span className="cat-actions">
                                             <button type="button" className="edit-icon" onClick={(event) => { event.stopPropagation(); setFormData({ id: cat.id, name: cat.name, icon: cat.icon || '' }); setShowModal('category'); }}>✎</button>
-                                            <button type="button" onClick={(event) => { event.stopPropagation(); handleDelete('/menu/category', cat.id); }}>✕</button>
+                                            <button type="button" onClick={(event) => { event.stopPropagation(); handleDelete('/menu/category', cat.id, { title: 'Kategoriyi sil', message: `${cat.name} silinir. İçinde ürün varsa silinmez.` }); }}>✕</button>
                                         </span>
                                     </div>
                                 ))}
@@ -222,7 +288,7 @@ const StockMenu = () => {
                                                     <span className="row-actions">
                                                         <button type="button" className="edit-icon" onClick={() => { setFormData(prod); setShowModal('product'); }}>✎</button>
                                                         <button type="button" className="option-manage-btn" onClick={() => { setFormData(prod); setShowModal('manage_options'); }}>⚙️</button>
-                                                        <button type="button" className="delete-icon" onClick={() => handleDelete('/menu/product', prod.id)}>✕</button>
+                                                        <button type="button" className="delete-icon" onClick={() => handleDelete('/menu/product', prod.id, { title: 'Ürünü sil', message: `${prod.name} menüden kalkar. Satış görmüşse pasife alınır. Açık adisyondaysa silinmez.` })}>✕</button>
                                                     </span>
                                                 </td>
                                             </tr>
@@ -234,7 +300,7 @@ const StockMenu = () => {
                     </div>
                 )}
 
-                {activeTab === 'counts' && <StockCountPanel ingredients={ingredients} />}
+                {activeTab === 'counts' && <StockCountPanel ingredients={ingredients} mode="approve" />}
 
                 {activeTab === 'recipes' && (
                     <div className="recipe-layout">
@@ -266,7 +332,13 @@ const StockMenu = () => {
                                     {/* --- 1. ANA REÇETE KISMI --- */}
                                     <div className="recipe-section" style={{ background: '#111', padding: '20px', borderRadius: '12px', border: '1px solid var(--primary-color)', marginBottom: '30px' }}>
                                         <div className="recipe-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                                            <h3 style={{ color: 'var(--primary-color)', margin: 0 }}>🌟 {selectedProduct.name} (Ana Reçete)</h3>
+                                            <div>
+                                                <h3 style={{ color: 'var(--primary-color)', margin: 0 }}>🌟 {selectedProduct.name} (Ana Reçete)</h3>
+                                                <p className="recipe-cost-line">
+                                                    <span>Satış ₺{Number(selectedProduct.price || 0).toFixed(2)}</span>
+                                                    <span>Maliyet {baseCost == null ? '—' : `₺${baseCost.toFixed(2)}`}</span>
+                                                </p>
+                                            </div>
                                             <button className="add-btn-small" onClick={() => {
                                                 setFormData({ product_id: selectedProduct.id, option_id: null });
                                                 setShowModal('recipe');
@@ -346,20 +418,38 @@ const StockMenu = () => {
 
             {showModal && (
                 <div className="modal-overlay">
-                    <div className={`modal-box${showModal === 'category' ? ' category-editor' : ''}${showModal === 'product' ? ' product-editor' : ''}`}>
+                    <div className={`modal-box${showModal === 'category' ? ' category-editor' : ''}${showModal === 'product' ? ' product-editor' : ''}${showModal === 'ingredient' ? ' ingredient-editor' : ''}${showModal === 'recipe' ? ' recipe-editor' : ''}${showModal === 'manage_options' ? ' options-editor' : ''}`}>
                         <button className="close-modal" onClick={closeModal}>✖</button>
 
                         {showModal === 'ingredient' && (
                             <form onSubmit={(e) => handleFormSubmit(e, '/inventory/ingredients')}>
-                                <h3>{formData.id ? 'Düzenle' : 'Yeni Hammadde'}</h3>
-                                <input type="text" placeholder="Ad" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
-                                <input type="number" step="0.01" placeholder="Stok" value={formData.stock_amount || ''} onChange={e => setFormData({ ...formData, stock_amount: e.target.value })} required />
-                                <select value={formData.unit || 'cl'} onChange={e => setFormData({ ...formData, unit: e.target.value })}>
-                                    <option value="cl">cl</option><option value="adet">adet</option><option value="gr">gr</option><option value="kg">kg</option><option value="lt">lt</option>
-                                </select>
-                                <input type="number" step="0.01" min="0" placeholder="Paket/Şişe boyutu (opsiyonel)" value={formData.pack_size ?? ''} onChange={e => setFormData({ ...formData, pack_size: e.target.value })} />
-                                <input type="text" maxLength={40} placeholder="Bölge (örn. Bar)" value={formData.zone || ''} onChange={e => setFormData({ ...formData, zone: e.target.value })} />
-                                <input type="number" step="0.01" placeholder="Kritik" value={formData.critical_level || ''} onChange={e => setFormData({ ...formData, critical_level: e.target.value })} required />
+                                <h3>{formData.id ? 'Hammaddeyi düzenle' : 'Yeni Hammadde'}</h3>
+                                <label className="field">
+                                    <span>Ad</span>
+                                    <input type="text" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
+                                </label>
+                                <label className="field">
+                                    <span>Stok</span>
+                                    <input type="number" step="0.01" value={formData.stock_amount ?? ''} onChange={e => setFormData({ ...formData, stock_amount: e.target.value })} required />
+                                </label>
+                                <label className="field">
+                                    <span>Birim</span>
+                                    <select value={formData.unit || 'cl'} onChange={e => setFormData({ ...formData, unit: e.target.value })}>
+                                        <option value="cl">cl</option><option value="adet">adet</option><option value="gr">gr</option><option value="kg">kg</option><option value="lt">lt</option>
+                                    </select>
+                                </label>
+                                <label className="field">
+                                    <span>Paket boyutu</span>
+                                    <input type="number" step="0.01" min="0" value={formData.pack_size ?? ''} onChange={e => setFormData({ ...formData, pack_size: e.target.value })} />
+                                </label>
+                                <label className="field">
+                                    <span>Bölge</span>
+                                    <input type="text" maxLength={40} value={formData.zone || ''} onChange={e => setFormData({ ...formData, zone: e.target.value })} />
+                                </label>
+                                <label className="field">
+                                    <span>Kritik seviye</span>
+                                    <input type="number" step="0.01" value={formData.critical_level ?? ''} onChange={e => setFormData({ ...formData, critical_level: e.target.value })} required />
+                                </label>
                                 <button type="submit">Kaydet</button>
                             </form>
                         )}
@@ -367,7 +457,12 @@ const StockMenu = () => {
                         {showModal === 'category' && (
                             <form onSubmit={(e) => handleFormSubmit(e, '/menu/category')}>
                                 <h3>{formData.id ? 'Kategoriyi düzenle' : 'Yeni Kategori'}</h3>
-                                <input type="text" placeholder="Kategori Adı" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
+                                <label className="field">
+                                    <span>Kategori adı</span>
+                                    <input type="text" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
+                                </label>
+                                <div className="field">
+                                    <span>Simge</span>
                                 <div className="icon-grid">
                                     <button type="button" className={`icon-pick${!formData.icon ? ' selected' : ''}`} onClick={() => setFormData({ ...formData, icon: '' })}>Yok</button>
                                     {MENU_ICONS.map(item => (
@@ -375,6 +470,7 @@ const StockMenu = () => {
                                             <MenuGlyph name={item.key} />
                                         </button>
                                     ))}
+                                </div>
                                 </div>
                                 <div className="modal-actions">
                                     <button type="button" className="ghost-btn" onClick={() => setShowModal(null)}>Vazgeç</button>
@@ -385,30 +481,42 @@ const StockMenu = () => {
 
                         {showModal === 'product' && (
                             <form onSubmit={(e) => handleFormSubmit(e, '/menu/product')}>
-                                <h3>{formData.id ? 'Düzenle' : 'Yeni Ürün'}</h3>
-                                <input type="text" placeholder="Ürün Adı" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
-                                <input type="number" step="0.01" placeholder="Fiyat" value={formData.price || ''} onChange={e => setFormData({ ...formData, price: e.target.value })} required />
-                                <select value={formData.category_id || ''} onChange={e => setFormData({ ...formData, category_id: e.target.value })} required>
-                                    <option value="">Kategori Seçin...</option>
-                                    {categories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-                                </select>
-
-                                <textarea
-                                    placeholder="Tarif / Yapılış Açıklaması (Opsiyonel - Sadece Mutfağa Gider)"
-                                    value={formData.instructions || ''}
-                                    onChange={e => setFormData({ ...formData, instructions: e.target.value })}
-                                    rows="3"
-                                    style={{ width: '100%', padding: '10px', background: '#111', color: '#fff', border: '1px solid #333', borderRadius: '6px', marginBottom: '10px' }}
-                                />
+                                <h3>{formData.id ? 'Ürünü düzenle' : 'Yeni Ürün'}</h3>
+                                <label className="field">
+                                    <span>Ürün adı</span>
+                                    <input type="text" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} required />
+                                </label>
+                                <label className="field">
+                                    <span>Fiyat</span>
+                                    <input type="number" step="0.01" value={formData.price ?? ''} onChange={e => setFormData({ ...formData, price: e.target.value })} required />
+                                </label>
+                                <label className="field">
+                                    <span>Kategori</span>
+                                    <select value={formData.category_id || ''} onChange={e => setFormData({ ...formData, category_id: e.target.value })} required>
+                                        <option value="">Seçin</option>
+                                        {categories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                                    </select>
+                                </label>
+                                <label className="field">
+                                    <span>Mutfak notu</span>
+                                    <textarea
+                                        value={formData.instructions || ''}
+                                        onChange={e => setFormData({ ...formData, instructions: e.target.value })}
+                                        rows="3"
+                                    />
+                                </label>
 
                                 {cropSrc ? (
                                     <PhotoCrop
                                         src={cropSrc}
                                         onCancel={() => { URL.revokeObjectURL(cropSrc); setCropSrc(null); }}
                                         onConfirm={(photo) => { URL.revokeObjectURL(cropSrc); setCropSrc(null); setFormData(prev => ({ ...prev, photo })); }}
+                                        onError={(message) => setDialog({ title: 'Fotoğraf alınamadı', message })}
                                     />
                                 ) : (
                                     <>
+                                        <div className="field">
+                                            <span>Fotoğraf</span>
                                         <div className="photo-field">
                                             <ProductMark photo={formData.photo} icon={categories.find(cat => String(cat.id) === String(formData.category_id))?.icon} />
                                             <label className="photo-pick">
@@ -416,6 +524,7 @@ const StockMenu = () => {
                                                 <input type="file" accept="image/*" onChange={onPhoto} />
                                             </label>
                                             {formData.photo ? <button type="button" className="ghost-btn" onClick={() => setFormData({ ...formData, photo: '' })}>Kaldır</button> : null}
+                                        </div>
                                         </div>
                                         <button type="submit">Kaydet</button>
                                     </>
@@ -436,114 +545,142 @@ const StockMenu = () => {
                                         : <span style={{ color: 'var(--primary-color)' }}>Ana Reçete</span>}
                                 </p>
 
-                                <select value={formData.ingredient_id || ''} onChange={e => setFormData({ ...formData, ingredient_id: e.target.value })} required>
-                                    <option value="">Hammadde Seçiniz...</option>
-                                    {ingredients.map(ing => <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>)}
-                                </select>
-
-                                <input type="number" step="0.01" placeholder="Miktar" value={formData.amount_used || ''} onChange={e => setFormData({ ...formData, amount_used: e.target.value })} required />
+                                <label className="field">
+                                    <span>Hammadde</span>
+                                    <select value={formData.ingredient_id || ''} onChange={e => setFormData({ ...formData, ingredient_id: e.target.value })} required>
+                                        <option value="">Seçin</option>
+                                        {ingredients.map(ing => <option key={ing.id} value={ing.id}>{ing.name} ({ing.unit})</option>)}
+                                    </select>
+                                </label>
+                                <label className="field">
+                                    <span>Miktar</span>
+                                    <input type="number" step="0.01" value={formData.amount_used ?? ''} onChange={e => setFormData({ ...formData, amount_used: e.target.value })} required />
+                                </label>
                                 <button type="submit">Ekle</button>
                             </form>
                         )}
 
                         {showModal === 'manage_options' && (
-                            <div className="modal-overlay">
-                                <div className="modal-box luxury-modal" style={{ maxWidth: '700px', width: '90%' }}>
-                                    <button className="close-modal" onClick={() => setShowModal(null)}>✕</button>
-                                    <h2 style={{ color: 'var(--primary-color)', marginBottom: '20px' }}>{formData.name} - Seçenek Yapılandırıcı</h2>
+                            <div className="options-panel">
+                                <h3>{formData.name} seçenekleri</h3>
+                                <div className="option-create">
+                                    <label className="field">
+                                        <span>Grup adı</span>
+                                        <input type="text" id="new_group_name" />
+                                    </label>
+                                    <label className="field field-type">
+                                        <span>Seçim tipi</span>
+                                        <select id="new_group_type">
+                                            <option value="secim">Tekli seçim</option>
+                                            <option value="ekstra">Çoklu ekstra</option>
+                                        </select>
+                                    </label>
+                                    <button type="button" className="add-btn-small" onClick={async () => {
+                                        const nameInput = document.getElementById('new_group_name');
+                                        const typeInput = document.getElementById('new_group_type');
+                                        if (!nameInput || !nameInput.value.trim()) {
+                                            setDialog({ title: 'Grup adı gerekli', message: 'Gruba bir ad yaz.' });
+                                            return;
+                                        }
+                                        try {
+                                            await api.post(`/menu/product/${formData.id}/group`, { name: nameInput.value.trim(), type: typeInput.value });
+                                            nameInput.value = '';
+                                            fetchData();
+                                        } catch (error) {
+                                            setDialog({ title: 'Grup açılamadı', message: explainFailure(error) });
+                                        }
+                                    }}>Grup Aç</button>
+                                </div>
 
-                                    {/* YENİ GRUP EKLEME (Kullanıcı Dostu Giriş) */}
-                                    <div className="group-add-section" style={{ background: '#111', padding: '15px', borderRadius: '8px', border: '1px solid #333', marginBottom: '20px' }}>
-                                        <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#888' }}>+ Yeni Seçenek Grubu Oluştur (Örn: Boyut Seçimi, Soslar)</h4>
-                                        <div style={{ display: 'flex', gap: '10px' }}>
-                                            <input type="text" placeholder="Grup Adı..." id="new_group_name" style={{ flex: 1 }} />
-                                            <select id="new_group_type" style={{ width: '150px' }}>
-                                                <option value="secim">🔘 Tekli Seçim</option>
-                                                <option value="ekstra">☑️ Çoklu Ekstra</option>
-                                            </select>
-                                            <button className="add-btn-small" onClick={async () => {
-                                                const nameInput = document.getElementById('new_group_name');
-                                                const typeInput = document.getElementById('new_group_type');
-
-                                                if (!nameInput || !nameInput.value) return alert('Lütfen bir grup adı girin!');
-
-                                                await api.post(`/menu/product/${formData.id}/group`, { name: nameInput.value, type: typeInput.value });
-                                                nameInput.value = '';
-                                                fetchData(); // Ekranı anında günceller
-                                            }}>Grup Aç</button>
-                                        </div>
-                                    </div>
-
-                                    {/* MEVCUT GRUPLAR VE SEÇENEKLER LİSTESİ */}
-                                    <div className="groups-container" style={{ maxHeight: '400px', overflowY: 'auto' }}>
-                                        {formData.ProductOptionGroups?.length === 0 && <p style={{ textAlign: 'center', color: '#444' }}>Henüz seçenek grubu eklenmemiş.</p>}
-
-                                        {formData.ProductOptionGroups?.map(group => (
-                                            <div key={group.id} className="admin-group-card" style={{ background: '#1a1a1a', border: '1px solid #333', borderRadius: '8px', marginBottom: '15px', overflow: 'hidden' }}>
-                                                {/* Grup Başlığı */}
-                                                <div style={{ background: '#222', padding: '10px 15px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #333' }}>
-                                                    <span style={{ fontWeight: '800', color: group.type === 'secim' ? '#ff4444' : '#00ffcc' }}>
-                                                        {group.type === 'secim' ? '🔘' : '☑️'} {group.name?.toUpperCase()}
-                                                    </span>
-                                                    <button className="del-btn-small" onClick={async () => {
-                                                        if (window.confirm('Tüm grubu silmek istediğine emin misin?')) {
+                                <div className="groups-container">
+                                    {formData.ProductOptionGroups?.length === 0 && <p className="options-empty">Henüz seçenek grubu yok.</p>}
+                                    {formData.ProductOptionGroups?.map(group => (
+                                        <div key={group.id} className="admin-group-card">
+                                            <div className="admin-group-head">
+                                                <span>{group.name}</span>
+                                                <button type="button" className="del-btn-small" onClick={() => askDelete(
+                                                    { title: 'Seçenek grubunu sil', message: `${group.name} ve içindeki seçenekler silinir.` },
+                                                    async () => {
+                                                        try {
                                                             await api.delete(`/menu/group/${group.id}`);
                                                             fetchData();
+                                                        } catch (error) {
+                                                            setDialog({ title: 'Silinemedi', message: explainFailure(error) });
                                                         }
-                                                    }}>✕</button>
-                                                </div>
-
-                                                {/* Seçenek Listesi */}
-                                                <div style={{ padding: '10px' }}>
-                                                    <div className="opt-items-list">
-                                                        {group.ProductOptions?.map(opt => (
-                                                            <div key={opt.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', borderBottom: '1px solid #222', fontSize: '13px' }}>
-                                                                <span>{opt.name} <strong style={{ color: 'var(--primary-color)' }}>(+₺{opt.price_diff})</strong></span>
-                                                                <button className="del-btn-small" onClick={async () => {
-                                                                    await api.delete(`/menu/option/${opt.id}`);
-                                                                    fetchData();
-                                                                }}>✕</button>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-
-                                                    {/* SEÇENEK EKLEME BUTONU (Grup İçinde) */}
-                                                    <div style={{ display: 'flex', gap: '5px', marginTop: '10px' }}>
-                                                        <input type="text" placeholder="Seçenek (Örn: Orta Boy)" id={`opt_name_${group.id}`} style={{ flex: 1, padding: '5px', fontSize: '12px' }} />
-                                                        <input type="number" placeholder="+ Fiyat" id={`opt_price_${group.id}`} style={{ width: '70px', padding: '5px', fontSize: '12px' }} />
-                                                        <button className="add-btn-small" style={{ fontSize: '11px' }} onClick={async () => {
-                                                            // BÜYÜ BURADA: Korumalı Element Çağrısı
-                                                            const nameInput = document.getElementById(`opt_name_${group.id}`);
-                                                            const priceInput = document.getElementById(`opt_price_${group.id}`);
-
-                                                            if (!nameInput || !nameInput.value) {
-                                                                alert("Lütfen seçenek adı girin!");
-                                                                return;
+                                                    }
+                                                )}>✕</button>
+                                            </div>
+                                            <div className="admin-group-body">
+                                                {group.ProductOptions?.map(opt => (
+                                                    <div key={opt.id} className="admin-opt-row">
+                                                        <span>{opt.name} <strong>+₺{opt.price_diff}</strong></span>
+                                                        <button type="button" className="del-btn-small" onClick={async () => {
+                                                            try {
+                                                                await api.delete(`/menu/option/${opt.id}`);
+                                                                fetchData();
+                                                            } catch (error) {
+                                                                setDialog({ title: 'Silinemedi', message: explainFailure(error) });
                                                             }
-
+                                                        }}>✕</button>
+                                                    </div>
+                                                ))}
+                                                <div className="option-add">
+                                                    <label className="field">
+                                                        <span>Seçenek</span>
+                                                        <input type="text" id={`opt_name_${group.id}`} />
+                                                    </label>
+                                                    <label className="field field-price">
+                                                        <span>Fiyat farkı</span>
+                                                        <input type="number" id={`opt_price_${group.id}`} />
+                                                    </label>
+                                                    <button type="button" className="add-btn-small" onClick={async () => {
+                                                        const nameInput = document.getElementById(`opt_name_${group.id}`);
+                                                        const priceInput = document.getElementById(`opt_price_${group.id}`);
+                                                        if (!nameInput || !nameInput.value.trim()) {
+                                                            setDialog({ title: 'Seçenek adı gerekli', message: 'Seçeneğe bir ad yaz.' });
+                                                            return;
+                                                        }
+                                                        try {
                                                             await api.post(`/menu/group/${group.id}/option`, {
-                                                                name: nameInput.value,
+                                                                name: nameInput.value.trim(),
                                                                 price_diff: priceInput ? (priceInput.value || 0) : 0
                                                             });
-
-                                                            // Başarılı olursa içlerini temizle
-                                                            if (nameInput) nameInput.value = '';
+                                                            nameInput.value = '';
                                                             if (priceInput) priceInput.value = '';
                                                             fetchData();
-                                                        }}>Ekle</button>
-                                                    </div>
+                                                        } catch (error) {
+                                                            setDialog({ title: 'Eklenemedi', message: explainFailure(error) });
+                                                        }
+                                                    }}>Ekle</button>
                                                 </div>
                                             </div>
-                                        ))}
-                                    </div>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
                         )}
                     </div>
                 </div>
-            )
-            }
-        </div >
+            )}
+            {dialog && (
+                <div className="modal-overlay front" onClick={() => setDialog(null)}>
+                    <div className="modal-box count-ask-box" onClick={event => event.stopPropagation()}>
+                        <h3>{dialog.title}</h3>
+                        <p>{dialog.message}</p>
+                        <div className="count-ask-actions">
+                            {dialog.run ? (
+                                <>
+                                    <button type="button" className="ghost" onClick={() => setDialog(null)}>Vazgeç</button>
+                                    <button type="button" className={dialog.danger ? 'danger' : 'go'} onClick={runDialog}>{dialog.confirmLabel}</button>
+                                </>
+                            ) : (
+                                <button type="button" className="go" onClick={() => setDialog(null)}>Tamam</button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 };
 

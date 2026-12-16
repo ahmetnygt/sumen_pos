@@ -431,6 +431,134 @@
     border-radius: 16px;
 }
 
+.ingredient-editor,
+.recipe-editor {
+    width: min(480px, calc(100vw - 40px));
+    box-sizing: border-box;
+}
+
+.options-editor {
+    width: min(700px, calc(100vw - 40px));
+    max-height: 86vh;
+    overflow: auto;
+    box-sizing: border-box;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.field > span {
+    color: #9a9a9a;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.field input,
+.field select,
+.field textarea {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.field .icon-grid,
+.field .photo-field {
+    margin-bottom: 0;
+}
+
+.option-create,
+.option-add {
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+}
+
+.option-create {
+    background: #0c0c0c;
+    padding: 14px;
+    border-radius: 8px;
+    border: 1px solid #333;
+    margin-bottom: 16px;
+}
+
+.option-create .field,
+.option-add .field {
+    flex: 1;
+}
+
+.option-create .field-type {
+    flex: 0 0 180px;
+}
+
+.option-add .field-price {
+    flex: 0 0 140px;
+}
+
+.option-create .add-btn-small,
+.option-add .add-btn-small {
+    padding: 12px 14px;
+    white-space: nowrap;
+}
+
+.groups-container {
+    max-height: 420px;
+    overflow: auto;
+}
+
+.options-empty {
+    margin: 0;
+    text-align: center;
+    color: #666;
+}
+
+.admin-group-card {
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    overflow: hidden;
+}
+
+.admin-group-head {
+    background: #222;
+    padding: 10px 15px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #333;
+    font-weight: 800;
+    color: #fff;
+}
+
+.admin-group-body {
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.admin-opt-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #222;
+    font-size: 13px;
+    color: #ddd;
+}
+
+.admin-opt-row strong {
+    color: var(--accent);
+}
+
+.modal-overlay.front {
+    z-index: 1100;
+}
+
 .icon-grid {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
@@ -593,6 +721,14 @@
     border-bottom: 1px solid #333;
 }
 
+.recipe-cost-line {
+    display: flex;
+    gap: 16px;
+    margin: 6px 0 0;
+    color: #aaa;
+    font-size: 13px;
+}
+
 .empty-state {
     text-align: center;
     color: #666;
@@ -652,7 +788,8 @@
 }
 
 .modal-box input,
-.modal-box select {
+.modal-box select,
+.modal-box textarea {
     background: #1a1a1a;
     color: #fff;
     border: 1px solid #333;
@@ -661,8 +798,13 @@
     font-family: inherit;
 }
 
+.modal-box textarea {
+    resize: vertical;
+}
+
 .modal-box input:focus,
-.modal-box select:focus {
+.modal-box select:focus,
+.modal-box textarea:focus {
     border-color: var(--accent);
     outline: none;
 }
@@ -753,7 +895,8 @@
 }
 
 .count-start p,
-.count-head p {
+.count-head p,
+.count-card > p {
     margin: 0;
     color: #888;
     font-size: 13px;
@@ -1003,6 +1146,135 @@
 
 .count-history-row {
     cursor: pointer;
+}
+
+.receipt-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 18px;
+}
+
+.receipt-head .field {
+    flex: 1 1 180px;
+}
+
+.receipt-form input {
+    width: 100%;
+    box-sizing: border-box;
+    background: #1a1a1a;
+    color: #fff;
+    border: 1px solid #333;
+    padding: 12px;
+    border-radius: 6px;
+    font-family: inherit;
+}
+
+.receipt-form input:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+
+.receipt-form .dt-field,
+.receipt-form .dt-date {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.field-note {
+    color: #9a9a9a;
+    font-size: 12px;
+}
+
+.receipt-line-actions > span {
+    visibility: hidden;
+}
+
+.receipt-line-actions > div {
+    display: flex;
+    gap: 8px;
+}
+
+.receipt-head .add-btn,
+.receipt-head .ghost-btn {
+    height: 44px;
+}
+
+.pick-field {
+    position: relative;
+}
+
+.pick-list {
+    position: absolute;
+    z-index: 30;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    background: #111;
+    border: 1px solid #333;
+    border-radius: 6px;
+    max-height: 240px;
+    overflow: auto;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.pick-list button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: #fff;
+    border: none;
+    border-radius: 0;
+    padding: 10px 12px;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.pick-list button:hover {
+    background: #1a1a1a;
+}
+
+.pick-list p {
+    margin: 0;
+    padding: 10px 12px;
+    color: #888;
+}
+
+.receipt-empty {
+    min-height: 50vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    color: #888;
+}
+
+.receipt-empty p {
+    margin: 0;
+}
+
+.receipt-list-actions {
+    margin-top: 16px;
+}
+
+.receipt-lines {
+    margin-bottom: 14px;
+}
+
+.receipt-add {
+    margin-bottom: 16px;
+}
+
+.receipt-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+    color: #ccc;
 }
 
 .past-detail {

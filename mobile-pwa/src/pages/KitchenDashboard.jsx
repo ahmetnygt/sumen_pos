@@ -369,6 +369,9 @@ const KitchenDashboard = () => {
                         </article>
                     ))}
                 </div>
+                {cook.role === 'Admin' && (
+                    <button type="button" className="sidebar-count" onClick={() => navigate('/goods-receipt')}>Mal Kabul</button>
+                )}
                 {canCount && (
                     <button type="button" className="sidebar-count" onClick={() => navigate('/stock-count')}>Stok Sayımı</button>
                 )}

@@ -22,6 +22,8 @@ const userController = require('../src/controllers/userController');
 const reportController = require('../src/controllers/reportController');
 const tableController = require('../src/controllers/tableController');
 const stockCountController = require('../src/controllers/stockCountController');
+const goodsReceiptController = require('../src/controllers/goodsReceiptController');
+const inventoryService = require('../src/services/inventoryService');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -446,6 +448,121 @@ async function main() {
         body: { status: 'İptal' }
     });
     assert(waiterCancel.statusCode === 403, 'garson iptal edememeli');
+
+    const gin = await Ingredient.create({
+        name: 'Cin', unit: 'cl', company_id: company.id, stock_amount: 0, pack_size: 70
+    });
+    await BranchStock.create({ branch_id: branch.id, ingredient_id: gin.id, stock_amount: 10, avg_unit_cost: 10 });
+    const receiptApp = { get() { return null; } };
+    const kasaActor = {
+        id: cashier.id, role: 'Kasa', company_id: company.id, branch_id: branch.id
+    };
+    const deniedReceipt = await invoke(goodsReceiptController.create, {
+        app: receiptApp,
+        user: kasaActor,
+        body: { supplier_name: 'Depo', document_no: 'A1', document_date: '2026-12-06' }
+    });
+    assert(deniedReceipt.statusCode === 403, 'kasa mal kabul açamamalı');
+    const openedReceipt = await invoke(goodsReceiptController.create, {
+        app: receiptApp,
+        user: adminActor,
+        body: { supplier_name: 'Depo', document_no: 'A1', document_date: '2026-12-06' }
+    });
+    assert(openedReceipt.statusCode === 201 && openedReceipt.body.status === 'Taslak', 'yönetici belge açmalı');
+    const duplicateReceipt = await invoke(goodsReceiptController.create, {
+        app: receiptApp,
+        user: adminActor,
+        body: { supplier_name: 'Depo', document_no: 'A1', document_date: '2026-12-06' }
+    });
+    assert(duplicateReceipt.statusCode === 400, 'aynı belge ikinci kez açılmamalı');
+    const lined = await invoke(goodsReceiptController.addLine, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(openedReceipt.body.id) },
+        body: { ingredient_id: gin.id, pack_count: 2, pack_price: 1400 }
+    });
+    assert(lined.statusCode === 201 && lined.body.lines[0].qty === 140 && lined.body.lines[0].unit_cost === 20, 'paket stoğa ve birim maliyete bölünmeli');
+    const approvedReceipt = await invoke(goodsReceiptController.approve, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(openedReceipt.body.id) }
+    });
+    assert(approvedReceipt.statusCode === 200 && approvedReceipt.body.status === 'Onaylandı', 'belge onaylanmalı');
+    let ginRow = await BranchStock.findOne({ where: { branch_id: branch.id, ingredient_id: gin.id } });
+    assert(Number(ginRow.stock_amount) === 150 && Number(ginRow.avg_unit_cost) === 19.3333, 'ilk alış ortalamayı kurmalı');
+    const again = await invoke(goodsReceiptController.approve, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(openedReceipt.body.id) }
+    });
+    assert(again.statusCode === 400, 'aynı belge ikinci kez onaylanmamalı');
+    const secondReceipt = await invoke(goodsReceiptController.create, {
+        app: receiptApp,
+        user: adminActor,
+        body: { supplier_name: 'Depo', document_no: 'A2', document_date: '2026-12-07' }
+    });
+    await invoke(goodsReceiptController.addLine, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(secondReceipt.body.id) },
+        body: { ingredient_id: gin.id, pack_count: 1, pack_price: 2100 }
+    });
+    const secondApproved = await invoke(goodsReceiptController.approve, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(secondReceipt.body.id) }
+    });
+    assert(secondApproved.statusCode === 200, 'ikinci alış onaylanmalı');
+    await ginRow.reload();
+    assert(Number(ginRow.stock_amount) === 220 && Number(ginRow.avg_unit_cost) === 22.7273, 'ikinci alış ortalamayı birleştirmeli');
+    const ginShot = await Product.create({ name: 'Cin Shot', price: 10, company_id: company.id, is_active: true });
+    await Recipe.create({ product_id: ginShot.id, option_id: null, ingredient_id: gin.id, amount_used: 10 });
+    const ginTable = await Table.create({ name: 'Cin', branch_id: branch.id, status: 'Boş' });
+    await orderService.addItemToOrder(ginTable.id, cashier.id, ginShot.id, 1, [], branch.id, company.id, true);
+    await ginRow.reload();
+    assert(Number(ginRow.stock_amount) === 210 && Number(ginRow.avg_unit_cost) === 22.7273, 'satış şube fiyatını bozmamalı');
+    const reversed = await invoke(goodsReceiptController.reverse, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(openedReceipt.body.id) }
+    });
+    assert(reversed.statusCode === 200 && reversed.body.status === 'İptal', 'onaylı belge geri alınmalı');
+    await ginRow.reload();
+    assert(Number(ginRow.stock_amount) === 70 && Number(ginRow.avg_unit_cost) === 27.5, 'geri alma maliyeti baştan kurmalı');
+    const listedIngredients = await inventoryService.getAllIngredients(company.id, branch.id);
+    const listedGin = listedIngredients.find(row => row.id === gin.id);
+    assert(listedGin && Number(listedGin.avg_unit_cost) === 27.5, 'hammadde listesi şube fiyatını döndürmeli');
+    const receiptMove = await StockMovement.findAll({ where: { ingredient_id: gin.id, type: 'mal_kabul', reference_id: openedReceipt.body.id } });
+    assert(receiptMove.length === 2 && receiptMove.some(row => Number(row.delta_amount) === -140), 'geri alma eksi hareket yazmalı');
+    const bundled = await invoke(goodsReceiptController.create, {
+        app: receiptApp,
+        user: adminActor,
+        body: {
+            supplier_name: 'Depo',
+            document_no: 'A3',
+            document_date: '2026-12-08',
+            lines: [{ ingredient_id: gin.id, pack_count: 1, pack_price: 700 }]
+        }
+    });
+    assert(
+        bundled.statusCode === 201
+        && bundled.body.lines.length === 1
+        && bundled.body.lines[0].qty === 70
+        && Number(bundled.body.lines[0].unit_cost) === 10,
+        'başlık ve satır birlikte kaydolmalı'
+    );
+    const cleared = await invoke(goodsReceiptController.update, {
+        app: receiptApp,
+        user: adminActor,
+        params: { id: String(bundled.body.id) },
+        body: {
+            supplier_name: 'Depo',
+            document_no: 'A3',
+            document_date: '2026-12-08',
+            lines: []
+        }
+    });
+    assert(cleared.statusCode === 200 && cleared.body.lines.length === 0, 'kayıt satırları baştan yazmalı');
 
     console.log('FAZ6_OK');
 }

@@ -23,6 +23,9 @@ const Reservation = require('./Reservation');
 const StockCount = require('./StockCount');
 const StockCountItem = require('./StockCountItem');
 const StockMovement = require('./StockMovement');
+const GoodsReceipt = require('./GoodsReceipt');
+const GoodsReceiptLine = require('./GoodsReceiptLine');
+const PushSubscription = require('./PushSubscription');
 
 // ---------------- İLİŞKİLER (RELATIONS) ----------------
 
@@ -152,6 +155,20 @@ StockMovement.belongsTo(Ingredient, { foreignKey: 'ingredient_id' });
 User.hasMany(StockMovement, { foreignKey: 'user_id' });
 StockMovement.belongsTo(User, { foreignKey: 'user_id' });
 
+Branch.hasMany(GoodsReceipt, { foreignKey: 'branch_id' });
+GoodsReceipt.belongsTo(Branch, { foreignKey: 'branch_id' });
+User.hasMany(GoodsReceipt, { foreignKey: 'created_by', as: 'CreatedReceipts' });
+GoodsReceipt.belongsTo(User, { foreignKey: 'created_by', as: 'ReceiptCreator' });
+User.hasMany(GoodsReceipt, { foreignKey: 'approved_by', as: 'ApprovedReceipts' });
+GoodsReceipt.belongsTo(User, { foreignKey: 'approved_by', as: 'ReceiptApprover' });
+GoodsReceipt.hasMany(GoodsReceiptLine, { foreignKey: 'goods_receipt_id', as: 'Lines' });
+GoodsReceiptLine.belongsTo(GoodsReceipt, { foreignKey: 'goods_receipt_id', as: 'Receipt' });
+Ingredient.hasMany(GoodsReceiptLine, { foreignKey: 'ingredient_id' });
+GoodsReceiptLine.belongsTo(Ingredient, { foreignKey: 'ingredient_id' });
+
+User.hasMany(PushSubscription, { foreignKey: 'user_id' });
+PushSubscription.belongsTo(User, { foreignKey: 'user_id' });
+
 // Tüm modelleri dışarı aktar
 module.exports = {
     sequelize,
@@ -176,5 +193,8 @@ module.exports = {
     Reservation,
     StockCount,
     StockCountItem,
-    StockMovement
+    StockMovement,
+    GoodsReceipt,
+    GoodsReceiptLine,
+    PushSubscription
 };

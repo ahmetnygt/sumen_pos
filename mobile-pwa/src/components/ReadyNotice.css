@@ -1,0 +1,111 @@
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;800&display=swap');
+
+.ready-toast,
+.pwa-banner {
+  font-family: 'Montserrat', sans-serif;
+  background: #111;
+  color: #f4f1e8;
+  border: 1px solid var(--accent, #d4af37);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.ready-toast {
+  padding: 14px 16px;
+  min-width: 260px;
+  max-width: min(92vw, 380px);
+  box-sizing: border-box;
+}
+
+.ready-toast-label,
+.pwa-banner-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent, #d4af37);
+}
+
+.ready-toast strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.ready-toast-detail {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #c8c2b4;
+}
+
+.ready-toaster {
+  top: var(--pwa-banner-offset, calc(12px + env(safe-area-inset-top))) !important;
+}
+
+.pwa-banner-stack {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(8px + env(safe-area-inset-top));
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.pwa-banner {
+  pointer-events: auto;
+  padding: 14px 14px 12px;
+  max-width: 440px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.pwa-banner p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #c8c2b4;
+}
+
+.pwa-banner-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pwa-banner-actions button {
+  font-family: inherit;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pwa-banner-primary {
+  background: var(--accent, #d4af37);
+  color: var(--accent-ink, #111);
+  border: none;
+  flex: 1;
+}
+
+.pwa-banner-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pwa-banner-ghost {
+  background: transparent;
+  color: #f4f1e8;
+  border: 1px solid #333;
+}

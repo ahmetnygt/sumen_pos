@@ -200,7 +200,7 @@ const Dashboard = () => {
                             {user.company_name}{user.branch_name ? ` · ${user.branch_name}` : ''}
                         </span>
                     )}
-                    {user?.role === 'Admin' && <button onClick={() => navigate('/admin')} className="admin-btn">⚙️ YÖNETİM</button>}
+                    {user?.role === 'Admin' && <button onClick={() => navigate('/admin')} className="admin-btn">MENÜ</button>}
                     <button onClick={handleLogout} className="logout-btn">Çıkış</button>
                 </div>
             </header>

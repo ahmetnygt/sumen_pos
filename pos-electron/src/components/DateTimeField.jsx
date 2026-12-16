@@ -16,10 +16,16 @@ function formatDay(date) {
     return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function labelDay(value) {
+function labelDay(value, short) {
     if (!value) return '';
     const [year, month, day] = value.split('-').map(Number);
     if (!year || !month || !day) return '';
+    if (short) {
+        const dd = String(day).padStart(2, '0');
+        const mm = String(month).padStart(2, '0');
+        const yyyy = String(year).padStart(4, '0');
+        return `${dd}.${mm}.${yyyy}`;
+    }
     return new Date(year, month - 1, day).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
@@ -121,7 +127,7 @@ export function TimeField({ value, onChange, placeholder = 'Saat', required = fa
     );
 }
 
-const DateTimeField = ({ value, onChange, placeholder = 'Tarih', dateOnly = false }) => {
+const DateTimeField = ({ value, onChange, placeholder = 'Tarih', dateOnly = false, disabled = false, short = false }) => {
     const parsed = dateOnly ? { day: String(value || '').slice(0, 10), time: '' } : parts(value);
     const { day, time } = parsed;
     const [open, setOpen] = useState(false);
@@ -131,9 +137,10 @@ const DateTimeField = ({ value, onChange, placeholder = 'Tarih', dateOnly = fals
     const [place, setPlace] = useState(null);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
+    const visible = open && !disabled;
 
     useEffect(() => {
-        if (!open) return undefined;
+        if (!visible) return undefined;
         const placePopover = () => {
             const rect = buttonRef.current?.getBoundingClientRect();
             if (!rect) return;
@@ -158,10 +165,10 @@ const DateTimeField = ({ value, onChange, placeholder = 'Tarih', dateOnly = fals
             document.removeEventListener('mousedown', close);
             window.removeEventListener('keydown', onKey);
         };
-    }, [open]);
+    }, [visible]);
 
     useEffect(() => {
-        if (!open || !place || !inputRef.current) return undefined;
+        if (!visible || !place || !inputRef.current) return undefined;
         const picked = flatpickr(inputRef.current, {
             inline: true,
             locale: Turkish,
@@ -177,15 +184,19 @@ const DateTimeField = ({ value, onChange, placeholder = 'Tarih', dateOnly = fals
             }
         });
         return () => picked.destroy();
-    }, [open, place, day, time, dateOnly]);
+    }, [visible, place, day, time, dateOnly]);
 
     return (
         <div className="dt-field" ref={rootRef}>
-            <button type="button" className="dt-date" ref={buttonRef} onClick={() => setOpen(current => !current)}>
-                {day ? labelDay(day) : placeholder}
+            <button type="button" className="dt-date" ref={buttonRef} disabled={disabled} onClick={() => { if (!disabled) setOpen(current => !current); }}>
+                {day ? labelDay(day, short) : placeholder}
             </button>
-            {open && place && (
-                <div className="dt-pop" style={place}>
+            {visible && place && (
+                <div
+                    className="dt-pop"
+                    style={place}
+                    onClick={(event) => event.stopPropagation()}
+                >
                     <input ref={inputRef} className="dt-flat-input" readOnly />
                 </div>
             )}

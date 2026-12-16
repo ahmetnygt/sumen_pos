@@ -2,6 +2,7 @@ const { Op } = require('sequelize');
 const orderService = require('../services/orderService');
 const { SystemLog, Table } = require('../models');
 const { emitBranch } = require('../utils/realtime');
+const { notifyItemOwners } = require('../utils/readyNotice');
 const { rememberCancels, listCancels } = require('../utils/kitchenNotices');
 
 // GÜVENLİK DUVARI: Token'dan isim gelmezse sistemi patlatmasın diye güvenli isim çekici
@@ -276,28 +277,30 @@ exports.getKitchenOrders = async (req, res) => {
     }
 };
 
+const readyItemInclude = () => {
+    const { Product, Order, Table } = require('../models');
+    return [
+        { model: Product, attributes: ['name'] },
+        { model: Order, include: [{ model: Table, attributes: ['name'] }] }
+    ];
+};
+
 // Aşçı "Hazır" butonuna bastığında
 exports.markItemReady = async (req, res) => {
     try {
-        const { OrderItem, Order } = require('../models');
+        const { OrderItem } = require('../models');
         const item = await OrderItem.findOne({
             where: { id: req.params.itemId, branch_id: req.user.branch_id },
-            include: [{ model: Order }]
+            include: readyItemInclude()
         });
 
         if (!item) return res.status(404).json({ message: 'Sipariş bulunamadı' });
 
         await item.update({ status: 'Hazır' });
 
-        const itemName = (req.body && req.body.itemName) || 'Bir sipariş';
         emitBranch(req, 'updateKitchen');
         emitBranch(req, 'updateTables');
-        emitBranch(req, 'orderReadyToServe', {
-            tableId: item.Order ? item.Order.table_id : null,
-            itemName,
-            title: 'Sipariş hazır',
-            message: `${itemName} hazır.`
-        });
+        await notifyItemOwners(req, [item]);
 
         res.status(200).json({ message: 'Sipariş hazır olarak işaretlendi.' });
     } catch (error) {
@@ -309,29 +312,22 @@ exports.markItemReady = async (req, res) => {
 // --- MUTFAK: TOPLU HAZIRLAMA MOTORU ---
 exports.markBulkReady = async (req, res) => {
     try {
-        const { OrderItem, Order, Table } = require('../models');
+        const { OrderItem } = require('../models');
         const { itemIds } = req.body;
 
         if (!itemIds || itemIds.length === 0) return res.status(400).json({ message: 'Ürün seçilmedi' });
 
-        const owned = await OrderItem.findAll({ where: { id: itemIds, branch_id: req.user.branch_id } });
+        const owned = await OrderItem.findAll({
+            where: { id: itemIds, branch_id: req.user.branch_id },
+            include: readyItemInclude()
+        });
         if (owned.length !== itemIds.length) return res.status(403).json({ message: 'Seçilen ürünler bu şubeye ait değil.' });
 
         await OrderItem.update({ status: 'Hazır' }, { where: { id: itemIds, branch_id: req.user.branch_id } });
 
-        const firstItem = await OrderItem.findByPk(itemIds[0], {
-            include: [{ model: Order, include: [{ model: Table, attributes: ['name'] }] }]
-        });
-
-        const tableName = firstItem.Order?.Table?.name || `Masa ${firstItem.Order?.table_id}`;
-
         emitBranch(req, 'updateKitchen');
         emitBranch(req, 'updateTables');
-        emitBranch(req, 'orderReadyToServe', {
-            title: 'Masa hazır',
-            message: `${tableName} için ${itemIds.length} parça sipariş mutfaktan çıktı.`,
-            type: 'bulk'
-        });
+        await notifyItemOwners(req, owned);
 
         res.status(200).json({ message: 'Tümü hazır' });
     } catch (error) {

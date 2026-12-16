@@ -14,6 +14,7 @@ const { ensureTableColumns } = require('./src/utils/ensureTableColumns');
 const { ensureCompanyColumns } = require('./src/utils/ensureCompanyColumns');
 const { ensureMenuColumns } = require('./src/utils/ensureMenuColumns');
 const { ensureInventoryColumns } = require('./src/utils/ensureInventoryColumns');
+const { warnIfPushDisabled } = require('./src/services/pushService');
 
 const app = express();
 
@@ -60,6 +61,7 @@ io.on('connection', (socket) => {
     console.log(`🔌 Yeni cihaz bağlandı: ${socket.id}`);
     if (socket.user?.branch_id) socket.join(`branch-${socket.user.branch_id}`);
     if (socket.user?.company_id) socket.join(`company-${socket.user.company_id}`);
+    if (socket.user?.id) socket.join(`user-${socket.user.id}`);
 
     socket.on('disconnect', () => {
         console.log(`❌ Cihaz bağlantısı koptu: ${socket.id}`);
@@ -82,6 +84,7 @@ sequelize.sync()
         await ensureMenuColumns();
         await ensureInventoryColumns();
         await seedLocalDummy();
+        warnIfPushDisabled();
         server.listen(PORT, () => {
             console.log(`🚀 Sümen POS Backend ${PORT} portunda çalışıyor...`);
         });

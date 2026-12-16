@@ -19,6 +19,7 @@ async function ensureInventoryColumns() {
     await addColumn('ingredients', 'pack_size', mysql ? 'DECIMAL(10,2) NULL' : 'DECIMAL(10,2)');
     await addColumn('ingredients', 'zone', mysql ? 'VARCHAR(40) NULL' : 'VARCHAR(40)');
     await addColumn('users', 'can_count_stock', mysql ? 'TINYINT(1) NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0');
+    await addColumn('branch_stocks', 'avg_unit_cost', mysql ? 'DECIMAL(12,4) NULL' : 'DECIMAL(12,4)');
 }
 
 module.exports = { ensureInventoryColumns };

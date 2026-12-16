@@ -6,17 +6,22 @@ exports.getAllIngredients = async (companyId, branchId) => {
         order: [['name', 'ASC']]
     });
     const stocks = await BranchStock.findAll({ where: { branch_id: branchId } });
-    const byIngredient = new Map(stocks.map(s => [s.ingredient_id, parseFloat(s.stock_amount)]));
+    const byIngredient = new Map(stocks.map(s => [s.ingredient_id, s]));
     return ingredients.map(ing => {
         const json = ing.toJSON();
-        json.stock_amount = byIngredient.has(ing.id) ? byIngredient.get(ing.id) : 0;
+        const row = byIngredient.get(ing.id);
+        json.stock_amount = row ? parseFloat(row.stock_amount) : 0;
+        json.avg_unit_cost = row && row.avg_unit_cost != null && row.avg_unit_cost !== ''
+            ? Number(row.avg_unit_cost)
+            : null;
         return json;
     });
 };
 
 function catalogFields(data) {
-    const { stock_amount, ...catalog } = data;
+    const { stock_amount, avg_unit_cost, ...catalog } = data;
     delete catalog.stock_amount;
+    delete catalog.avg_unit_cost;
     if (Object.prototype.hasOwnProperty.call(data, 'pack_size')) {
         if (data.pack_size === '' || data.pack_size == null) catalog.pack_size = null;
         else {
@@ -41,7 +46,7 @@ exports.createIngredient = async (data, branchId) => {
         ingredient_id: ingredient.id,
         stock_amount: stockAmount || 0
     });
-    return { ...ingredient.toJSON(), stock_amount: parseFloat(stockAmount || 0) };
+    return { ...ingredient.toJSON(), stock_amount: parseFloat(stockAmount || 0), avg_unit_cost: null };
 };
 
 exports.updateIngredient = async (id, data, companyId, branchId) => {
@@ -59,7 +64,11 @@ exports.updateIngredient = async (id, data, companyId, branchId) => {
         await row.update({ stock_amount: stockAmount });
     }
     const row = await BranchStock.findOne({ where: { branch_id: branchId, ingredient_id: ingredient.id } });
-    return { ...ingredient.toJSON(), stock_amount: row ? parseFloat(row.stock_amount) : 0 };
+    return {
+        ...ingredient.toJSON(),
+        stock_amount: row ? parseFloat(row.stock_amount) : 0,
+        avg_unit_cost: row && row.avg_unit_cost != null && row.avg_unit_cost !== '' ? Number(row.avg_unit_cost) : null
+    };
 };
 
 exports.deleteIngredient = async (id, companyId) => {
