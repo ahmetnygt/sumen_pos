@@ -100,6 +100,9 @@ const KitchenDashboard = () => {
     const [showHistory, setShowHistory] = useState(false);
     const [recipe, setRecipe] = useState(null);
     const [notice, setNotice] = useState('');
+    const [stations, setStations] = useState([]);
+    const [unassigned, setUnassigned] = useState(false);
+    const [stationFilter, setStationFilter] = useState('all');
     const [now, setNow] = useState(() => Date.now());
     const seenKeys = useRef(null);
     const noticeTimer = useRef(null);
@@ -113,6 +116,8 @@ const KitchenDashboard = () => {
             const payload = ordersRes.data || {};
             const items = Array.isArray(payload) ? payload : (payload.items || []);
             const notices = Array.isArray(payload) ? [] : (payload.cancelled || []);
+            setUnassigned(Boolean(payload.unassigned));
+            setStations(Array.isArray(payload.stations) ? payload.stations : []);
             const keys = new Set(items.map(groupKeyOf));
             if (seenKeys.current === null) seenKeys.current = keys;
             else {
@@ -186,6 +191,25 @@ const KitchenDashboard = () => {
         }
     };
 
+    const handlePrint = async (item) => {
+        try {
+            const response = await api.post(`/orders/kitchen/${item.id}/print`);
+            setNotice(response.data?.message || 'Kopya kuyruğa alındı.');
+        } catch (error) {
+            setNotice(error.response?.data?.message || 'Fiş kuyruğa alınamadı.');
+        }
+        clearTimeout(noticeTimer.current);
+        noticeTimer.current = setTimeout(() => setNotice(''), 2200);
+    };
+
+    const showStation = stations.length > 1 && stationFilter === 'all';
+    const visibleOrders = stationFilter === 'all'
+        ? orders
+        : orders.filter(item => item.station_id === stationFilter);
+    const visibleCancelled = stationFilter === 'all'
+        ? cancelled
+        : cancelled.filter(ghost => (ghost.stationIds || []).map(Number).includes(Number(stationFilter)));
+
     const tickets = [];
     const ticketIndex = new Map();
     const ensureTicket = (key, seed) => {
@@ -204,7 +228,7 @@ const KitchenDashboard = () => {
         return ticketIndex.get(key);
     };
 
-    orders.forEach(item => {
+    visibleOrders.forEach(item => {
         const ticket = ensureTicket(groupKeyOf(item), {
             place: placeOf(item),
             time: item.created_at || item.createdAt,
@@ -215,7 +239,7 @@ const KitchenDashboard = () => {
 
     const clock = Math.max(now, Date.now());
 
-    cancelled.forEach(ghost => {
+    visibleCancelled.forEach(ghost => {
         if (!(Number(ghost.until) > clock)) return;
         ensureTicket(String(ghost.groupKey), {
             place: ghost.place || 'Masa',
@@ -267,6 +291,9 @@ const KitchenDashboard = () => {
                     <div className="kds-header-row">
                         <div className="kds-header-left">
                             {readBrand() ? <BrandMark brand={readBrand()} /> : <h1>SÜMEN POS</h1>}
+                            {(cook.role === 'Admin' || cook.role === 'Kasa') && (
+                                <button type="button" className="station-back" onClick={() => navigate('/waiter-dashboard')}>Salon</button>
+                            )}
                         </div>
                         <button type="button" className="history-trigger" aria-label="Geçmiş" onClick={() => setShowHistory(true)}>
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -276,6 +303,22 @@ const KitchenDashboard = () => {
                         </button>
                     </div>
                 </header>
+
+                {stations.length > 1 && (
+                    <div className="station-switch">
+                        <button type="button" className={stationFilter === 'all' ? 'active' : ''} onClick={() => setStationFilter('all')}>Tümü</button>
+                        {stations.map(station => (
+                            <button
+                                key={station.id}
+                                type="button"
+                                className={stationFilter === station.id ? 'active' : ''}
+                                onClick={() => setStationFilter(station.id)}
+                            >
+                                {station.name}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
                 <div className="kds-grid">
                     {tickets.map(ticket => (
@@ -300,6 +343,7 @@ const KitchenDashboard = () => {
                                                 <div className="item-title">
                                                     <span className="qty">{item.quantity}x</span>
                                                     {item.Product?.name}
+                                                    {showStation && item.station_name ? <span className="station-tag">{item.station_name}</span> : null}
                                                 </div>
                                                 {options.length > 0 && (
                                                     <div className="item-options">
@@ -308,14 +352,24 @@ const KitchenDashboard = () => {
                                                 )}
                                                 {item.note ? <div className="item-options">{item.note}</div> : null}
                                             </div>
-                                            <button
-                                                type="button"
-                                                className="check-btn"
-                                                onClick={(event) => { event.stopPropagation(); handleMarkReady(item); }}
-                                                aria-label="Hazır"
-                                            >
-                                                ✓
-                                            </button>
+                                            <div className="line-actions">
+                                                <button
+                                                    type="button"
+                                                    className="print-btn"
+                                                    aria-label="Yazdır"
+                                                    onClick={(event) => { event.stopPropagation(); handlePrint(item); }}
+                                                >
+                                                    Yazdır
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="check-btn"
+                                                    onClick={(event) => { event.stopPropagation(); handleMarkReady(item); }}
+                                                    aria-label="Hazır"
+                                                >
+                                                    ✓
+                                                </button>
+                                            </div>
                                         </div>
                                     );
                                 })}
@@ -345,7 +399,8 @@ const KitchenDashboard = () => {
                             )}
                         </article>
                     ))}
-                    {tickets.length === 0 && <div className="kds-empty">Bekleyen sipariş yok</div>}
+                    {unassigned && <div className="kds-empty">İstasyon atanmadı</div>}
+                    {!unassigned && tickets.length === 0 && <div className="kds-empty">Bekleyen sipariş yok</div>}
                 </div>
             </div>
 
@@ -359,13 +414,16 @@ const KitchenDashboard = () => {
                     {history.length === 0 && <div className="history-empty">Tamamlanan sipariş yok</div>}
                     {history.map(row => (
                         <article key={row.id} className="history-item">
-                            <span className="h-product">{row.quantity}x {row.Product?.name}</span>
+                            <span className="h-product">{row.quantity}x {row.Product?.name}{stations.length > 1 && row.station_name ? ` · ${row.station_name}` : ''}</span>
                             <span className="h-table">{historyPlace(row)}</span>
                             <div className="history-meta">
                                 <span>{clockOf(row.updated_at || row.updatedAt)}</span>
                                 <span>{personName(row.User)}</span>
                             </div>
-                            <button type="button" className="recall-btn" onClick={() => handleRecall(row.id)}>Geri al</button>
+                            <div className="history-actions">
+                                <button type="button" className="print-btn" onClick={() => handlePrint(row)}>Yazdır</button>
+                                <button type="button" className="recall-btn" onClick={() => handleRecall(row.id)}>Geri al</button>
+                            </div>
                         </article>
                     ))}
                 </div>

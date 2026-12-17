@@ -11,6 +11,7 @@ router.get('/availability', menuController.getAvailability);
 // DİKKAT: Kategori ve Ürün EKLEME/SİLME işlemlerini SADECE 'Admin' yapabilir!
 router.post('/category', authorizeRoles('Admin'), menuController.addCategory);
 router.put('/category/:id', authorizeRoles('Admin'), menuController.updateCategory);
+router.put('/category/:id/stations', authorizeRoles('Admin'), menuController.applyCategoryStations);
 router.delete('/category/:id', authorizeRoles('Admin'), menuController.deleteCategory);
 
 router.post('/product', authorizeRoles('Admin'), menuController.addProduct);

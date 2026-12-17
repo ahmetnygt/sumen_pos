@@ -1,4 +1,5 @@
 const { Branch, Order, User, Company } = require('../models');
+const { enableStationsForBranch } = require('../services/stationService');
 
 const PIN = /^\d{4}$/;
 
@@ -47,6 +48,7 @@ exports.createBranch = async (req, res) => {
             code: String(code),
             is_active: true
         });
+        await enableStationsForBranch(branch);
         res.status(201).json(branch);
     } catch (error) {
         console.error('Şube eklenemedi:', error);

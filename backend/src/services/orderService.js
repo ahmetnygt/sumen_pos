@@ -1,8 +1,10 @@
 const { Op } = require('sequelize');
 const {
     Order, OrderItem, OrderPayment, Product, ProductOption, ProductOptionGroup,
-    Table, Recipe, BranchStock, Ingredient, sequelize
+    Table, Recipe, BranchStock, Ingredient, OrderTicket, sequelize
 } = require('../models');
+const { openStationIds } = require('./stationService');
+const { queueForTickets, dropWaiting, optionText } = require('./printService');
 
 const MONEY_TOLERANCE = 0.01;
 const PAYABLE_STATUSES = ['Siparişte', 'Hazır'];
@@ -161,8 +163,67 @@ async function applyStockDeltas(branchId, deltas, confirmShortage, transaction) 
     }
 }
 
+function isFastOrder(order) {
+    return order?.is_fast_sale === true || order?.is_fast_sale === 1;
+}
+
+async function openPaidLineTickets(branchId, items, transaction) {
+    const stationIds = new Set();
+    const opened = [];
+    for (const item of items) {
+        if (!item) continue;
+        const openIds = await openStationIds(branchId, item.product_id, transaction);
+        for (const stationId of openIds) {
+            const [ticket, created] = await OrderTicket.findOrCreate({
+                where: { order_item_id: item.id, station_id: stationId },
+                defaults: {
+                    order_item_id: item.id,
+                    station_id: stationId,
+                    branch_id: branchId,
+                    status: 'Siparişte'
+                },
+                transaction
+            });
+            if (!created) continue;
+            stationIds.add(stationId);
+            opened.push({ ticket, item });
+        }
+    }
+    if (!opened.length) return { stationIds: [...stationIds], queued: 0 };
+    const products = await Product.findAll({
+        where: { id: [...new Set(opened.map(row => row.item.product_id))] },
+        attributes: ['id', 'name'],
+        transaction
+    });
+    const names = new Map(products.map(product => [product.id, product.name]));
+    const slipAt = new Date();
+    const queued = await queueForTickets(opened.map(({ ticket, item }) => ({
+        ticket,
+        quantity: item.quantity,
+        place: 'Hızlı satış',
+        productName: names.get(item.product_id),
+        optionsText: optionText(item.selected_options),
+        note: item.note,
+        slipAt,
+        isCopy: false
+    })), transaction);
+    return { stationIds: [...stationIds], queued };
+}
+
 async function appendResolvedLines(order, userId, branchId, lines, transaction) {
     let added = 0;
+    const stationIds = new Set();
+    const slips = [];
+    const fast = isFastOrder(order);
+    let place = 'Masa';
+    if (!fast && order.table_id) {
+        const table = await Table.findOne({
+            where: { id: order.table_id, branch_id: branchId },
+            attributes: ['name'],
+            transaction
+        });
+        place = table?.name || 'Masa';
+    }
     for (const line of lines) {
         const existingItems = await OrderItem.findAll({
             where: { order_id: order.id, product_id: line.product.id, status: 'Siparişte' },
@@ -173,8 +234,30 @@ async function appendResolvedLines(order, userId, branchId, lines, transaction) 
         const sameItem = existingItems.find(item => optionKey(item.selected_options) === wantedKey && String(item.note || '').trim() === note);
         if (sameItem) {
             await sameItem.increment('quantity', { by: line.quantity, transaction });
+            if (!fast) {
+                await OrderTicket.update(
+                    { status: 'Siparişte' },
+                    { where: { order_item_id: sameItem.id, status: 'Hazır' }, transaction }
+                );
+                const tickets = await OrderTicket.findAll({
+                    where: { order_item_id: sameItem.id },
+                    transaction
+                });
+                const slipAt = new Date();
+                tickets.forEach(ticket => stationIds.add(ticket.station_id));
+                tickets.forEach(ticket => slips.push({
+                    ticket,
+                    quantity: line.quantity,
+                    place,
+                    productName: line.product.name,
+                    optionsText: optionText(line.selectedOptions),
+                    note,
+                    slipAt,
+                    isCopy: false
+                }));
+            }
         } else {
-            await OrderItem.create({
+            const created = await OrderItem.create({
                 order_id: order.id,
                 branch_id: branchId,
                 user_id: userId,
@@ -185,10 +268,39 @@ async function appendResolvedLines(order, userId, branchId, lines, transaction) 
                 note,
                 selected_options: line.selectedOptions.length ? line.selectedOptions : null
             }, { transaction });
+            if (!fast) {
+                const openIds = await openStationIds(branchId, line.product.id, transaction);
+                if (openIds.length) {
+                    await OrderTicket.bulkCreate(openIds.map(stationId => ({
+                        order_item_id: created.id,
+                        station_id: stationId,
+                        branch_id: branchId,
+                        status: 'Siparişte'
+                    })), { transaction });
+                    const tickets = await OrderTicket.findAll({
+                        where: { order_item_id: created.id },
+                        transaction
+                    });
+                    const slipAt = new Date();
+                    tickets.forEach(ticket => stationIds.add(ticket.station_id));
+                    tickets.forEach(ticket => slips.push({
+                        ticket,
+                        quantity: line.quantity,
+                        place,
+                        productName: line.product.name,
+                        optionsText: optionText(line.selectedOptions),
+                        note,
+                        slipAt,
+                        isCopy: false
+                    }));
+                }
+            }
         }
         added = roundMoney(added + (line.unitPrice * line.quantity));
     }
+    const queued = await queueForTickets(slips, transaction);
     await order.increment('total_amount', { by: added, transaction });
+    return { stationIds: [...stationIds], queued };
 }
 
 async function findSeat(tableId, branchId, transaction) {
@@ -315,9 +427,9 @@ async function writeTableItems(tableId, userId, items, branchId, companyId, conf
         const lines = [];
         for (const item of items) lines.push(await resolveLine(companyId, item, t));
         await applyStockDeltas(branchId, await recipeDeltas(lines, t), confirmShortage, t);
-        await appendResolvedLines(order, userId, branchId, lines, t);
+        const printed = await appendResolvedLines(order, userId, branchId, lines, t);
         await t.commit();
-        return { message: 'Sipariş başarıyla işlendi.' };
+        return { message: 'Sipariş başarıyla işlendi.', stationIds: printed.stationIds, queued: printed.queued };
     } catch (error) {
         await t.rollback();
         if (error.code === 'STOCK_SHORT') throw error;
@@ -384,6 +496,14 @@ async function cancelOne(itemId, branchId, t) {
             }
         }
 
+        const tickets = await OrderTicket.findAll({
+            where: { order_item_id: item.id },
+            attributes: ['id', 'station_id'],
+            transaction: t
+        });
+        const stationIds = tickets.map(ticket => ticket.station_id);
+        await dropWaiting(tickets.map(ticket => ticket.id), t);
+        await OrderTicket.destroy({ where: { order_item_id: item.id }, transaction: t });
         await item.destroy({ transaction: t });
 
         const isFast = Boolean(order.is_fast_sale);
@@ -402,7 +522,8 @@ async function cancelOne(itemId, branchId, t) {
             place: isFast ? 'Hızlı satış' : tableName,
             fast: isFast,
             groupKey: isFast ? `fast-${order.id}` : String(order.table_id),
-            created_at: item.created_at || item.createdAt || null
+            created_at: item.created_at || item.createdAt || null,
+            stationIds
         };
 
         const patch = { total_amount: newTotal, discount_amount: discount };
@@ -722,6 +843,7 @@ exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidIte
             throw new Error('Kalan varken sıfır tutarlı ödeme alınamaz.');
         }
 
+        const paidLines = [];
         if (paidItems && paidItems.length > 0) {
             for (const pItem of paidItems) {
                 const qty = parseInt(pItem.qty, 10);
@@ -734,9 +856,10 @@ exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidIte
                 }
                 if (orderItem.quantity === qty) {
                     await orderItem.update({ status: 'Ödendi' }, { transaction: t });
+                    paidLines.push(orderItem);
                 } else {
                     await orderItem.update({ quantity: orderItem.quantity - qty }, { transaction: t });
-                    await OrderItem.create({
+                    const paidLine = await OrderItem.create({
                         order_id: order.id,
                         branch_id: branchId,
                         user_id: orderItem.user_id,
@@ -744,8 +867,10 @@ exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidIte
                         price: orderItem.price,
                         quantity: qty,
                         status: 'Ödendi',
+                        note: orderItem.note,
                         selected_options: orderItem.selected_options
                     }, { transaction: t });
+                    paidLines.push(paidLine);
                 }
             }
         }
@@ -753,18 +878,37 @@ exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidIte
         const methodToSave = paymentMethod;
         await recordPayment(order.id, branchId, amountToPay, paymentMethod, userId, t);
         const newPaidAmount = roundMoney(currentPaid + amountToPay);
+        const opened = await openPaidLineTickets(branchId, paidLines, t);
+        let stationIds = opened.stationIds;
+        let queued = opened.queued;
         if (newPaidAmount >= netDue - MONEY_TOLERANCE) {
+            const stillOpen = await OrderItem.findAll({
+                where: { order_id: order.id, status: { [Op.in]: PAYABLE_STATUSES } },
+                transaction: t
+            });
+            if (stillOpen.length) {
+                await OrderItem.update(
+                    { status: 'Ödendi' },
+                    { where: { id: stillOpen.map(item => item.id) }, transaction: t }
+                );
+                const closed = await openPaidLineTickets(branchId, stillOpen, t);
+                stationIds = [...new Set([...stationIds, ...closed.stationIds])];
+                queued += closed.queued;
+            }
             await order.update({
                 paid_amount: netDue,
                 status: 'Ödendi',
                 payment_method: methodToSave
             }, { transaction: t });
-            await OrderItem.update(
-                { status: 'Ödendi' },
-                { where: { order_id: order.id, status: { [Op.in]: PAYABLE_STATUSES } }, transaction: t }
-            );
             await t.commit();
-            return { message: 'Hesap komple kapatıldı.', isFullyPaid: true, remaining: 0, order: emptyFastTicket() };
+            return {
+                message: 'Hesap komple kapatıldı.',
+                isFullyPaid: true,
+                remaining: 0,
+                order: emptyFastTicket(),
+                stationIds,
+                queued
+            };
         }
         await order.update({ paid_amount: newPaidAmount, payment_method: methodToSave }, { transaction: t });
         const payload = await presentFast(order, t);
@@ -773,7 +917,9 @@ exports.payFastSale = async (payAmount, paymentMethod, branchId, userId, paidIte
             message: 'Kısmi ödeme alındı.',
             isFullyPaid: false,
             remaining: roundMoney(remaining - amountToPay),
-            order: payload
+            order: payload,
+            stationIds,
+            queued
         };
     } catch (error) {
         await t.rollback();

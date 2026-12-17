@@ -204,26 +204,73 @@ function writeReceipt(printer, orderData, image, resolve) {
     });
 }
 
-async function printEscpos(orderData) {
-    const config = readPrinterConfig();
-    if (!config.enabled) return { success: false, message: 'Yazıcı kapalı.' };
-    if (config.type === 'network' && !config.host) return { success: false, message: 'Ağ yazıcısı adresi yok.' };
+function printerFailure(name, message) {
+    return { success: false, message: `${name}: ${message}` };
+}
+
+function slipClock(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (number) => String(number).padStart(2, '0');
+    return `${pad(date.getDate())}.${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function writeStationSlip(printer, job, resolve) {
+    const place = trToEng(job.place || '');
+    const station = trToEng(job.station_name || '');
+    printer.align('ct').style('b').size(1, 1);
+    if (place) printer.text(place);
+    printer.style('normal').size(1, 1);
+    if (station) printer.text(station);
+    const clock = slipClock(job.slip_at);
+    if (clock) printer.text(clock);
+    if (job.is_copy === true || job.is_copy === 1) printer.text('Kopya');
+    printer.align('lt').text('--------------------------------');
+    printer.style('b').text(trToEng(`${job.quantity}x ${job.product_name || ''}`));
+    printer.style('normal');
+    const options = trToEng(job.options_text || '');
+    if (options) printer.text(`+ ${options}`);
+    const note = trToEng(job.note || '');
+    if (note) printer.text(note);
+    finishJob(printer, resolve);
+}
+
+async function openPrinter(target) {
+    if (!target) return { failure: { success: false, message: 'Kasaya bağlı yazıcı yok.' } };
+    const name = String(target.name || 'Yazıcı');
+    const connection = target.connection === 'usb' ? 'usb' : target.connection === 'network' ? 'network' : '';
+    if (!connection) return { failure: printerFailure(name, 'Bağlantı türü gerekli.') };
 
     let device;
     try {
-        device = config.type === 'network'
-            ? new escpos.Network(config.host, config.port || 9100)
-            : new escpos.USB();
+        if (connection === 'network') {
+            const host = String(target.host || '').trim();
+            if (!host) return { failure: printerFailure(name, 'Ağ yazıcısı adresi yok.') };
+            device = new escpos.Network(host, Number(target.port) || 9100);
+        } else {
+            const vendorId = Number(target.vendor_id);
+            const productId = Number(target.product_id);
+            if (!Number.isInteger(vendorId) || vendorId <= 0 || !Number.isInteger(productId) || productId <= 0) {
+                return { failure: printerFailure(name, 'USB cihazı seçilmedi.') };
+            }
+            device = new escpos.USB(vendorId, productId);
+        }
     } catch (error) {
-        return { success: false, message: error.message };
+        return { failure: printerFailure(name, error.message || 'Yazıcıya bağlanılamadı') };
     }
 
     const printer = new escpos.Printer(device, { encoding: 'windows-1254' });
-    const openError = await openDevice(device, config.type === 'network' ? 8000 : 0);
+    const openError = await openDevice(device, connection === 'network' ? 8000 : 0);
     if (openError) {
         try { device.close(); } catch (error) { /* açık kalmış soketi bırak */ }
-        return { success: false, message: openError.message || 'Yazıcıya bağlanılamadı' };
+        return { failure: printerFailure(name, openError.message || 'Yazıcıya bağlanılamadı') };
     }
+    return { printer, name };
+}
+
+async function printEscpos(orderData, target) {
+    const opened = await openPrinter(target);
+    if (opened.failure) return opened.failure;
 
     const logoPath = path.join(__dirname, 'logo.png');
     const image = await new Promise((resolve) => {
@@ -233,12 +280,45 @@ async function printEscpos(orderData) {
 
     return new Promise((resolve) => {
         try {
-            writeReceipt(printer, orderData || {}, image, resolve);
+            writeReceipt(opened.printer, orderData || {}, image, resolve);
         } catch (error) {
-            resolve({ success: false, message: error.message });
+            resolve(printerFailure(opened.name, error.message || 'Fiş basılamadı'));
         }
     });
 }
+
+async function printStationSlip(job) {
+    const opened = await openPrinter(job && job.printer);
+    if (opened.failure) return opened.failure;
+    return new Promise((resolve) => {
+        try {
+            writeStationSlip(opened.printer, job || {}, resolve);
+        } catch (error) {
+            resolve(printerFailure(opened.name, error.message || 'Fiş basılamadı'));
+        }
+    });
+}
+
+function listUsbPrinters() {
+    try {
+        const seen = new Set();
+        return escpos.USB.findPrinter().map(device => {
+            const vendorId = device.deviceDescriptor?.idVendor;
+            const productId = device.deviceDescriptor?.idProduct;
+            return { vendorId, productId };
+        }).filter(device => {
+            if (!Number.isInteger(device.vendorId) || !Number.isInteger(device.productId)) return false;
+            const key = `${device.vendorId}:${device.productId}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    } catch (error) {
+        return [];
+    }
+}
+
+ipcMain.handle('list-usb-printers', () => listUsbPrinters());
 
 ipcMain.handle('get-printer-config', () => readPrinterConfig());
 
@@ -250,7 +330,7 @@ ipcMain.handle('save-printer-config', (event, raw) => {
     return { success: true, config: parsed.config };
 });
 
-ipcMain.handle('test-print', () => printEscpos({
+ipcMain.handle('test-print', (event, target) => printEscpos({
     companyName: 'SUMEN POS',
     branchName: 'TEST FISI',
     items: [{ name: 'Test', quantity: 1, lineTotal: '1.00' }],
@@ -259,6 +339,8 @@ ipcMain.handle('test-print', () => printEscpos({
     total: '1.00',
     paymentMethod: 'Test',
     receiptFooter: 'Yazici baglantisi tamam'
-}));
+}, target));
 
-ipcMain.handle('print-receipt', (event, orderData) => printEscpos(orderData));
+ipcMain.handle('print-receipt', (event, orderData, target) => printEscpos(orderData, target));
+
+ipcMain.handle('print-station-slip', (event, job) => printStationSlip(job));

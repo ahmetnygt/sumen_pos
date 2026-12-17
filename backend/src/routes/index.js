@@ -16,6 +16,9 @@ const reservationRoutes = require('./reservationRoutes');
 const stockCountRoutes = require('./stockCountRoutes');
 const goodsReceiptRoutes = require('./goodsReceiptRoutes');
 const pushRoutes = require('./pushRoutes');
+const stationRoutes = require('./stationRoutes');
+const printerRoutes = require('./printerRoutes');
+const printRoutes = require('./printRoutes');
 
 router.use('/auth', authRoutes);
 router.use('/menu', menuRoutes);
@@ -32,5 +35,8 @@ router.use('/reservations', reservationRoutes);
 router.use('/stock-counts', stockCountRoutes);
 router.use('/goods-receipts', goodsReceiptRoutes);
 router.use('/push', pushRoutes);
+router.use('/stations', stationRoutes);
+router.use('/printers', printerRoutes);
+router.use('/prints', printRoutes);
 
 module.exports = router;

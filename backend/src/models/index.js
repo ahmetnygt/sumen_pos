@@ -27,6 +27,14 @@ const GoodsReceipt = require('./GoodsReceipt');
 const GoodsReceiptLine = require('./GoodsReceiptLine');
 const PushSubscription = require('./PushSubscription');
 const ClientRequest = require('./ClientRequest');
+const Station = require('./Station');
+const BranchStation = require('./BranchStation');
+const ProductStation = require('./ProductStation');
+const UserStation = require('./UserStation');
+const OrderTicket = require('./OrderTicket');
+const Printer = require('./Printer');
+const PrinterStation = require('./PrinterStation');
+const PrintJob = require('./PrintJob');
 
 // ---------------- İLİŞKİLER (RELATIONS) ----------------
 
@@ -170,6 +178,45 @@ GoodsReceiptLine.belongsTo(Ingredient, { foreignKey: 'ingredient_id' });
 User.hasMany(PushSubscription, { foreignKey: 'user_id' });
 PushSubscription.belongsTo(User, { foreignKey: 'user_id' });
 
+Company.hasMany(Station, { foreignKey: 'company_id' });
+Station.belongsTo(Company, { foreignKey: 'company_id' });
+
+Branch.hasMany(BranchStation, { foreignKey: 'branch_id' });
+BranchStation.belongsTo(Branch, { foreignKey: 'branch_id' });
+Station.hasMany(BranchStation, { foreignKey: 'station_id' });
+BranchStation.belongsTo(Station, { foreignKey: 'station_id' });
+
+Product.belongsToMany(Station, { through: ProductStation, foreignKey: 'product_id', otherKey: 'station_id', as: 'Stations' });
+Station.belongsToMany(Product, { through: ProductStation, foreignKey: 'station_id', otherKey: 'product_id', as: 'Products' });
+
+User.belongsToMany(Station, { through: UserStation, foreignKey: 'user_id', otherKey: 'station_id', as: 'Stations' });
+Station.belongsToMany(User, { through: UserStation, foreignKey: 'station_id', otherKey: 'user_id', as: 'Staff' });
+UserStation.belongsTo(User, { foreignKey: 'user_id' });
+UserStation.belongsTo(Station, { foreignKey: 'station_id' });
+ProductStation.belongsTo(Product, { foreignKey: 'product_id' });
+ProductStation.belongsTo(Station, { foreignKey: 'station_id' });
+
+OrderItem.hasMany(OrderTicket, { foreignKey: 'order_item_id' });
+OrderTicket.belongsTo(OrderItem, { foreignKey: 'order_item_id' });
+Station.hasMany(OrderTicket, { foreignKey: 'station_id' });
+OrderTicket.belongsTo(Station, { foreignKey: 'station_id' });
+Branch.hasMany(OrderTicket, { foreignKey: 'branch_id' });
+OrderTicket.belongsTo(Branch, { foreignKey: 'branch_id' });
+
+Branch.hasMany(Printer, { foreignKey: 'branch_id' });
+Printer.belongsTo(Branch, { foreignKey: 'branch_id' });
+Printer.belongsToMany(Station, { through: PrinterStation, foreignKey: 'printer_id', otherKey: 'station_id', as: 'Stations' });
+Station.belongsToMany(Printer, { through: PrinterStation, foreignKey: 'station_id', otherKey: 'printer_id', as: 'Printers' });
+PrinterStation.belongsTo(Printer, { foreignKey: 'printer_id' });
+PrinterStation.belongsTo(Station, { foreignKey: 'station_id' });
+
+Branch.hasMany(PrintJob, { foreignKey: 'branch_id' });
+PrintJob.belongsTo(Branch, { foreignKey: 'branch_id' });
+OrderTicket.hasMany(PrintJob, { foreignKey: 'order_ticket_id' });
+PrintJob.belongsTo(OrderTicket, { foreignKey: 'order_ticket_id' });
+Printer.hasMany(PrintJob, { foreignKey: 'printer_id' });
+PrintJob.belongsTo(Printer, { foreignKey: 'printer_id' });
+
 // Tüm modelleri dışarı aktar
 module.exports = {
     sequelize,
@@ -198,5 +245,13 @@ module.exports = {
     GoodsReceipt,
     GoodsReceiptLine,
     PushSubscription,
-    ClientRequest
+    ClientRequest,
+    Station,
+    BranchStation,
+    ProductStation,
+    UserStation,
+    OrderTicket,
+    Printer,
+    PrinterStation,
+    PrintJob
 };

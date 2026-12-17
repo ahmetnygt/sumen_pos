@@ -21,6 +21,7 @@ function rememberCancels(branchId, lines) {
             place: line.place || line.tableName || 'Masa',
             groupKey: line.groupKey,
             created_at: line.created_at ? new Date(line.created_at).toISOString() : null,
+            stationIds: Array.isArray(line.stationIds) ? line.stationIds.map(id => Number(id)).filter(Number.isInteger) : [],
             until: now + TTL_MS
         });
     }

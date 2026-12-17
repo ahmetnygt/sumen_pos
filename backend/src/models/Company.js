@@ -7,7 +7,8 @@ const Company = sequelize.define('Company', {
     code: { type: DataTypes.STRING(4), allowNull: false, unique: true },
     is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
     accent_color: { type: DataTypes.STRING(7), allowNull: false, defaultValue: '#d4af37' },
-    logo_svg: { type: DataTypes.TEXT, allowNull: true }
+    logo_svg: { type: DataTypes.TEXT, allowNull: true },
+    stations_seeded: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }
 }, {
     tableName: 'companies',
     timestamps: true,

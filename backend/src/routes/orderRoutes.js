@@ -16,6 +16,7 @@ router.get('/kitchen', kitchen, orderController.getKitchenOrders);
 router.get('/kitchen/history', kitchen, orderController.getKitchenHistory);
 router.post('/kitchen/:itemId/recall', kitchen, orderController.recallItem);
 router.post('/kitchen/:itemId/ready', kitchen, orderController.markItemReady);
+router.post('/kitchen/:itemId/print', kitchen, orderController.reprintTicket);
 router.post('/kitchen/bulk-ready', kitchen, orderController.markBulkReady);
 
 router.get('/table/:tableId', floor, orderController.getActiveOrder);

@@ -1285,3 +1285,51 @@
     margin: 0 0 10px;
     color: #ccc;
 }
+
+.station-create {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.station-create input,
+.station-name {
+    background: #161616;
+    border: 1px solid #333;
+    color: #fff;
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.station-name {
+    width: 220px;
+}
+
+.station-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+}
+
+.station-picks label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cashier-only {
+    margin-left: 8px;
+    color: #888;
+    font-size: 12px;
+}
+
+.field-hint {
+    display: block;
+    margin-top: 6px;
+    color: #888;
+    font-size: 12px;
+}
+
+.station-apply {
+    margin-top: 12px;
+}

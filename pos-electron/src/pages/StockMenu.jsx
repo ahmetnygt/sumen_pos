@@ -32,6 +32,8 @@ const StockMenu = () => {
     const [selectedCategoryId, setSelectedCategoryId] = useState(null);
     const [cropSrc, setCropSrc] = useState(null);
     const [dialog, setDialog] = useState(null);
+    const [stations, setStations] = useState([]);
+    const [stationName, setStationName] = useState('');
 
     useEffect(() => { fetchData(); }, []);
 
@@ -45,13 +47,15 @@ const StockMenu = () => {
 
     const fetchData = async () => {
         try {
-            const [ingRes, menuRes] = await Promise.all([
+            const [ingRes, menuRes, stationRes] = await Promise.all([
                 api.get('/inventory/ingredients'),
-                api.get('/menu')
+                api.get('/menu'),
+                api.get('/stations').catch(() => ({ data: [] }))
             ]);
 
             setIngredients(ingRes.data || []);
             setCategories(menuRes.data || []);
+            setStations(stationRes.data || []);
 
             let allProducts = [];
             menuRes.data.forEach(cat => {
@@ -194,6 +198,85 @@ const StockMenu = () => {
         return Math.round((total + Number.EPSILON) * 100) / 100;
     };
 
+    const stationIdsOf = (form) => {
+        if (Array.isArray(form?.station_ids)) return form.station_ids.map(id => Number(id));
+        return (form?.Stations || []).map(station => station.id);
+    };
+
+    const toggleProductStation = (stationId) => {
+        const current = stationIdsOf(formData);
+        const station_ids = current.includes(stationId)
+            ? current.filter(id => id !== stationId)
+            : [...current, stationId];
+        setFormData({ ...formData, station_ids });
+    };
+
+    const categoryProductCount = (categoryId) => products.filter(prod => (
+        String(prod.Category?.id || prod.category_id) === String(categoryId)
+    )).length;
+
+    const applyCategoryStations = () => {
+        if (!formData.id) return;
+        const station_ids = stationIdsOf(formData);
+        const write = async () => {
+            try {
+                await api.put(`/menu/category/${formData.id}/stations`, { station_ids });
+                setShowModal(null);
+                setFormData({});
+                fetchData();
+            } catch (error) {
+                setDialog({ title: 'Yazılamadı', message: explainFailure(error) });
+            }
+        };
+        if (station_ids.length) {
+            write();
+            return;
+        }
+        const count = categoryProductCount(formData.id);
+        setDialog({
+            title: 'Yalnız kasa',
+            message: count
+                ? `Bu kategorideki ${count} ürün yalnız kasada kalır.`
+                : 'Bu kategoride ürün yok.',
+            confirmLabel: 'Yaz',
+            run: write
+        });
+    };
+
+    const addStation = async (event) => {
+        event.preventDefault();
+        const name = stationName.trim();
+        if (!name) return;
+        try {
+            await api.post('/stations', { name });
+            setStationName('');
+            fetchData();
+        } catch (error) {
+            setDialog({ title: 'Eklenemedi', message: explainFailure(error) });
+        }
+    };
+
+    const renameStation = async (station, value) => {
+        const name = value.trim();
+        if (!name || name === station.name) return;
+        try {
+            await api.put(`/stations/${station.id}`, { name });
+            fetchData();
+        } catch (error) {
+            setDialog({ title: 'Kaydedilemedi', message: explainFailure(error) });
+            fetchData();
+        }
+    };
+
+    const toggleStation = async (station) => {
+        try {
+            await api.put(`/stations/${station.id}/branch`, { is_enabled: !station.is_enabled });
+            fetchData();
+        } catch (error) {
+            setDialog({ title: 'Kaydedilemedi', message: explainFailure(error) });
+        }
+    };
+
     const baseRecipe = currentRecipe.filter(line => line.option_id == null);
     const baseCost = recipeCost(baseRecipe);
 
@@ -207,6 +290,7 @@ const StockMenu = () => {
                 <div className="tab-bar">
                     <button className={activeTab === 'inventory' ? 'active' : ''} onClick={() => setActiveTab('inventory')}>📦 Stok</button>
                     <button className={activeTab === 'menu' ? 'active' : ''} onClick={() => setActiveTab('menu')}>🍹 Menü</button>
+                    <button className={activeTab === 'stations' ? 'active' : ''} onClick={() => setActiveTab('stations')}>İstasyonlar</button>
                     <button className={activeTab === 'recipes' ? 'active' : ''} onClick={() => setActiveTab('recipes')}>🔬 Reçeteler</button>
                     <button className={activeTab === 'counts' ? 'active' : ''} onClick={() => setActiveTab('counts')}>Sayım</button>
                 </div>
@@ -268,7 +352,7 @@ const StockMenu = () => {
                         <div className="products-side">
                             <div className="pane-head">
                                 <h3>Ürünler</h3>
-                                <button className="add-btn" onClick={() => { setFormData({ category_id: selectedCategoryId || '' }); setShowModal('product'); }}>+ Yeni Ürün</button>
+                                <button className="add-btn" onClick={() => { setFormData({ category_id: selectedCategoryId || '', station_ids: [] }); setShowModal('product'); }}>+ Yeni Ürün</button>
                             </div>
                             <div className="product-scroll">
                                 <table className="luxury-table">
@@ -279,7 +363,10 @@ const StockMenu = () => {
                                                 <td>
                                                     <span className="prod-cell">
                                                         <ProductMark photo={prod.photo} icon={prod.Category?.icon} />
-                                                        <span>{prod.name}</span>
+                                                        <span>
+                                                            {prod.name}
+                                                            {(prod.Stations || []).length === 0 && <span className="cashier-only">Yalnız kasa</span>}
+                                                        </span>
                                                     </span>
                                                 </td>
                                                 <td>₺{parseFloat(prod.price).toFixed(2)}</td>
@@ -297,6 +384,47 @@ const StockMenu = () => {
                                 </table>
                             </div>
                         </div>
+                    </div>
+                )}
+
+                {activeTab === 'stations' && (
+                    <div className="table-container">
+                        <form className="station-create" onSubmit={addStation}>
+                            <input
+                                type="text"
+                                value={stationName}
+                                maxLength={40}
+                                placeholder="İstasyon adı"
+                                onChange={event => setStationName(event.target.value)}
+                            />
+                            <button type="submit" className="add-btn">Ekle</button>
+                        </form>
+                        <table className="luxury-table">
+                            <thead><tr><th>Ad</th><th>Bu şubede</th><th>İşlem</th></tr></thead>
+                            <tbody>
+                                {stations.map(station => (
+                                    <tr key={station.id}>
+                                        <td>
+                                            <input
+                                                className="station-name"
+                                                defaultValue={station.name}
+                                                maxLength={40}
+                                                onBlur={event => renameStation(station, event.target.value)}
+                                            />
+                                        </td>
+                                        <td>
+                                            <button type="button" className="edit-icon" onClick={() => toggleStation(station)}>
+                                                {station.is_enabled ? 'Açık' : 'Kapalı'}
+                                            </button>
+                                        </td>
+                                        <td>
+                                            <button type="button" className="delete-icon" onClick={() => handleDelete('/stations', station.id, { title: 'İstasyonu sil', message: `${station.name} silinir. Bağlı ürünü veya açık fişi varsa silinmez.` })}>✕</button>
+                                        </td>
+                                    </tr>
+                                ))}
+                                {stations.length === 0 && <tr><td colSpan="3">İstasyon yok</td></tr>}
+                            </tbody>
+                        </table>
                     </div>
                 )}
 
@@ -472,6 +600,28 @@ const StockMenu = () => {
                                     ))}
                                 </div>
                                 </div>
+                                {formData.id && (
+                                    <div className="field">
+                                        <span>İstasyonlar</span>
+                                        <div className="station-picks">
+                                            {stations.map(station => {
+                                                const selected = stationIdsOf(formData).includes(station.id);
+                                                return (
+                                                    <label key={station.id}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={selected}
+                                                            onChange={() => toggleProductStation(station.id)}
+                                                        />
+                                                        {station.name}
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <small className="field-hint">Seçim kategoride durmaz. Kayıt her ürünün üstüne yazılır. Açık fişler değişmez.</small>
+                                        <button type="button" className="ghost-btn station-apply" onClick={applyCategoryStations}>Ürünlere yaz</button>
+                                    </div>
+                                )}
                                 <div className="modal-actions">
                                     <button type="button" className="ghost-btn" onClick={() => setShowModal(null)}>Vazgeç</button>
                                     <button type="submit">Kaydet</button>
@@ -497,6 +647,25 @@ const StockMenu = () => {
                                         {categories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
                                     </select>
                                 </label>
+                                <div className="field">
+                                    <span>İstasyonlar</span>
+                                    <div className="station-picks">
+                                        {stations.map(station => {
+                                            const selected = stationIdsOf(formData).includes(station.id);
+                                            return (
+                                                <label key={station.id}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selected}
+                                                        onChange={() => toggleProductStation(station.id)}
+                                                    />
+                                                    {station.name}
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                    <small className="field-hint">İstasyon seçilmezse ürün yalnız kasada kalır.</small>
+                                </div>
                                 <label className="field">
                                     <span>Mutfak notu</span>
                                     <textarea

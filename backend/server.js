@@ -16,6 +16,7 @@ const { ensureBranchColumns } = require('./src/utils/ensureBranchColumns');
 const { ensureMenuColumns } = require('./src/utils/ensureMenuColumns');
 const { ensureInventoryColumns } = require('./src/utils/ensureInventoryColumns');
 const { warnIfPushDisabled } = require('./src/services/pushService');
+const { ensureStations, joinKitchenRooms } = require('./src/services/stationService');
 const { corsOrigin } = require('./src/utils/corsOrigins');
 
 const app = express();
@@ -65,6 +66,9 @@ io.on('connection', (socket) => {
     if (socket.user?.branch_id) socket.join(`branch-${socket.user.branch_id}`);
     if (socket.user?.company_id) socket.join(`company-${socket.user.company_id}`);
     if (socket.user?.id) socket.join(`user-${socket.user.id}`);
+    joinKitchenRooms(socket).catch((error) => {
+        console.error('Mutfak odası açılmadı:', error);
+    });
 
     socket.on('disconnect', () => {
         console.log(`❌ Cihaz bağlantısı koptu: ${socket.id}`);
@@ -82,12 +86,15 @@ const PORT = process.env.PORT || 5500;
 sequelize.sync()
     .then(async () => {
         await ensureOrderColumns();
-        await ensureTableColumns();
-        await ensureCompanyColumns();
         await ensureBranchColumns();
+        await ensureCompanyColumns();
+        await ensureTableColumns();
         await ensureMenuColumns();
         await ensureInventoryColumns();
+        await ensureStations();
         await seedLocalDummy();
+        // Boş veritabanında örnek firma tohumdan sonra oluşur; onun istasyonu da bağlansın.
+        await ensureStations();
         warnIfPushDisabled();
         server.listen(PORT, () => {
             console.log(`🚀 Sümen POS Backend ${PORT} portunda çalışıyor...`);

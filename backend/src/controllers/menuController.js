@@ -1,4 +1,5 @@
 const menuService = require('../services/menuService');
+const { replaceProductStations, applyCategoryStations } = require('../services/stationService');
 const { Product, ProductOption, ProductOptionGroup, Category } = require('../models');
 const { cleanIcon, cleanPhoto } = require('../utils/menuMedia');
 
@@ -72,6 +73,20 @@ exports.updateCategory = async (req, res) => {
     }
 };
 
+exports.applyCategoryStations = async (req, res) => {
+    try {
+        if (!Array.isArray(req.body.station_ids)) {
+            return res.status(400).json({ message: 'İstasyon listesi gerekli.' });
+        }
+        const result = await applyCategoryStations(req.user.company_id, req.params.id, req.body.station_ids);
+        if (!result) return res.status(404).json({ message: 'Kategori bulunamadı.' });
+        res.status(200).json({ message: 'Ürün istasyonları yazıldı.', updated: result.updated });
+    } catch (error) {
+        console.error('Kategori istasyonları yazılamadı:', error);
+        res.status(error.status || 400).json({ message: error.status ? error.message : 'İstasyonlar yazılamadı.' });
+    }
+};
+
 exports.deleteCategory = async (req, res) => {
     try {
         await menuService.deleteCategory(req.params.id, req.user.company_id);
@@ -100,10 +115,13 @@ exports.addProduct = async (req, res) => {
             data.photo = photo;
         }
         const product = await menuService.createProduct(data);
+        if (req.body.station_ids !== undefined) {
+            await replaceProductStations(product.id, req.user.company_id, req.body.station_ids);
+        }
         res.status(201).json(product);
     } catch (error) {
         console.error('Ürün eklenemedi:', error);
-        res.status(400).json({ message: 'Ürün eklenemedi.' });
+        res.status(error.status || 400).json({ message: error.status ? error.message : 'Ürün eklenemedi.' });
     }
 };
 
@@ -120,10 +138,13 @@ exports.updateProduct = async (req, res) => {
             data.photo = photo;
         }
         await menuService.updateProduct(req.params.id, data, req.user.company_id);
+        if (req.body.station_ids !== undefined) {
+            await replaceProductStations(req.params.id, req.user.company_id, req.body.station_ids);
+        }
         res.status(200).json({ message: 'Ürün güncellendi.' });
     } catch (error) {
         console.error('Ürün güncellenemedi:', error);
-        res.status(400).json({ message: 'Ürün güncellenemedi.' });
+        res.status(error.status || 400).json({ message: error.status ? error.message : 'Ürün güncellenemedi.' });
     }
 };
 

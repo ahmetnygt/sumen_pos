@@ -10,8 +10,25 @@ const Personnel = () => {
     const [showModal, setShowModal] = useState(false);
     const [editingId, setEditingId] = useState(null);
     const [formData, setFormData] = useState({ role: 'Garson' });
+    const [branchStations, setBranchStations] = useState([]);
 
     useEffect(() => { fetchUsers(); fetchBranches(); }, []);
+
+    useEffect(() => {
+        if (!showModal || formData.role !== 'Mutfak' || !formData.branch_id) {
+            setBranchStations([]);
+            return undefined;
+        }
+        let gone = false;
+        api.get('/stations', { params: { branch_id: formData.branch_id } })
+            .then(res => {
+                if (!gone) setBranchStations((res.data || []).filter(station => station.is_enabled));
+            })
+            .catch(() => {
+                if (!gone) setBranchStations([]);
+            });
+        return () => { gone = true; };
+    }, [showModal, formData.role, formData.branch_id]);
 
     const fetchBranches = async () => {
         try {
@@ -56,6 +73,7 @@ const Personnel = () => {
             password: '',
             role: person.role,
             branch_id: person.branch_id || '',
+            station_ids: (person.Stations || []).map(station => station.id),
             can_count_stock: person.role === 'Admin' || person.role === 'Kasa' || Boolean(person.can_count_stock)
         });
         setShowModal(true);
@@ -152,7 +170,7 @@ const Personnel = () => {
                                 <input type="text" placeholder={editingId ? 'Yeni şifre (boşsa aynı kalır)' : 'Şifre PIN'} value={formData.password || ''} onChange={e => setFormData({ ...formData, password: e.target.value })} required={!editingId} />
                             </div>
 
-                            <select value={formData.role || 'Garson'} onChange={e => setFormData({ ...formData, role: e.target.value, branch_id: e.target.value === 'Admin' ? '' : formData.branch_id })} required>
+                            <select value={formData.role || 'Garson'} onChange={e => setFormData({ ...formData, role: e.target.value, branch_id: e.target.value === 'Admin' ? '' : formData.branch_id, station_ids: e.target.value === 'Mutfak' ? (formData.station_ids || []) : [] })} required>
                                 <option value="Garson">Garson</option>
                                 <option value="Mutfak">Mutfak</option>
                                 <option value="Kasa">Kasa</option>
@@ -160,12 +178,36 @@ const Personnel = () => {
                             </select>
 
                             {formData.role !== 'Admin' && (
-                                <select value={formData.branch_id || ''} onChange={e => setFormData({ ...formData, branch_id: e.target.value })} required>
+                                <select value={formData.branch_id || ''} onChange={e => setFormData({ ...formData, branch_id: e.target.value, station_ids: [] })} required>
                                     <option value="">Şube seçin</option>
                                     {branches.map(branch => (
                                         <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
                                     ))}
                                 </select>
+                            )}
+
+                            {formData.role === 'Mutfak' && formData.branch_id && (
+                                <div className="station-picks">
+                                    <span>İstasyonlar</span>
+                                    {branchStations.length === 0 && <small>Bu şubede açık istasyon yok.</small>}
+                                    {branchStations.map(station => (
+                                        <label key={station.id}>
+                                            <input
+                                                type="checkbox"
+                                                checked={(formData.station_ids || []).map(Number).includes(station.id)}
+                                                onChange={() => {
+                                                    const current = (formData.station_ids || []).map(Number);
+                                                    const station_ids = current.includes(station.id)
+                                                        ? current.filter(id => id !== station.id)
+                                                        : [...current, station.id];
+                                                    setFormData({ ...formData, station_ids });
+                                                }}
+                                            />
+                                            {station.name}
+                                        </label>
+                                    ))}
+                                    <small>İstasyon seçilmezse fiş görmez.</small>
+                                </div>
                             )}
 
                             <label className="count-flag">

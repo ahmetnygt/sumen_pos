@@ -65,6 +65,14 @@ function MenuIcon({ name }) {
             </svg>
         );
     }
+    if (name === 'kitchen') {
+        return (
+            <svg {...common}>
+                <path d="M6 10h12l-1 9H7l-1-9z" />
+                <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+            </svg>
+        );
+    }
     if (name === 'receipt') {
         return (
             <svg {...common}>
@@ -326,6 +334,12 @@ const WaiterDashboard = () => {
                             <button type="button" className="menu-item" onClick={() => navigate('/stock-count')}>
                                 <MenuIcon name="stock" />
                                 <span>Stok Sayımı</span>
+                            </button>
+                        )}
+                        {(user?.role === 'Admin' || user?.role === 'Kasa') && (
+                            <button type="button" className="menu-item" onClick={() => navigate('/kitchen-dashboard')}>
+                                <MenuIcon name="kitchen" />
+                                <span>Mutfak</span>
                             </button>
                         )}
                         {user?.role === 'Admin' && (

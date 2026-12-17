@@ -1,7 +1,9 @@
 const { Op } = require('sequelize');
 const orderService = require('../services/orderService');
 const { SystemLog, Table } = require('../models');
-const { emitBranch } = require('../utils/realtime');
+const { emitBranch, emitKitchen, emitStationPrint } = require('../utils/realtime');
+const { queueForTickets } = require('../services/printService');
+const { kitchenScope } = require('../services/stationService');
 const { notifyItemOwners } = require('../utils/readyNotice');
 const { rememberCancels, listCancels } = require('../utils/kitchenNotices');
 const { beginIdempotent, finishIdempotent, abortIdempotent, replayIdempotent } = require('../services/idempotency');
@@ -73,7 +75,8 @@ exports.addItem = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        emitBranch(req, 'updateKitchen');
+        emitKitchen(req, orderItem.stationIds);
+        if (orderItem.queued) emitStationPrint(req);
 
         res.status(200).json({ message: 'Sipariş eklendi.', orderItem });
     } catch (error) { sendOrderError(res, error); }
@@ -102,7 +105,8 @@ exports.addItems = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        emitBranch(req, 'updateKitchen');
+        emitKitchen(req, result.stationIds);
+        if (result.queued) emitStationPrint(req);
         return result;
     });
 };
@@ -122,10 +126,10 @@ exports.cancelItems = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        const kitchenLines = lines.filter(line => !line.fast);
+        const kitchenLines = lines.filter(line => !line.fast && line.stationIds?.length);
         if (kitchenLines.length) {
             rememberCancels(req.user.branch_id, kitchenLines);
-            emitBranch(req, 'updateKitchen');
+            emitKitchen(req, kitchenLines.flatMap(line => line.stationIds));
         }
         res.status(200).json(result);
     } catch (error) { res.status(400).json({ message: error.message }); }
@@ -146,9 +150,9 @@ exports.cancelItem = async (req, res) => {
         }
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
-        if (line && !line.fast) {
+        if (line && !line.fast && line.stationIds?.length) {
             rememberCancels(req.user.branch_id, [line]);
-            emitBranch(req, 'updateKitchen');
+            emitKitchen(req, line.stationIds);
         }
         res.status(200).json(result);
     } catch (error) { res.status(400).json({ message: error.message }); }
@@ -268,124 +272,289 @@ exports.getLiveSummary = async (req, res) => {
 
 // --- MUTFAK (KDS) MOTORU ---
 
-// Bekleyen tüm siparişleri mutfağa çek
+const ticketItemInclude = (itemWhere) => {
+    const { Product, User, Order, Table, OrderItem } = require('../models');
+    const include = {
+        model: OrderItem,
+        required: true,
+        include: [
+            { model: Product, attributes: ['id', 'name', 'instructions'] },
+            { model: User, attributes: ['id', 'name', 'surname'] },
+            { model: Order, required: true, include: [{ model: Table, attributes: ['name'] }] }
+        ]
+    };
+    if (itemWhere) include.where = itemWhere;
+    return include;
+};
+
+function presentTicket(ticket) {
+    const item = ticket.OrderItem;
+    return {
+        id: ticket.id,
+        order_item_id: item.id,
+        station_id: ticket.station_id,
+        station_name: ticket.Station?.name || '',
+        quantity: item.quantity,
+        note: item.note || '',
+        selected_options: item.selected_options,
+        created_at: item.created_at || item.createdAt,
+        updated_at: ticket.updated_at || ticket.updatedAt,
+        user_id: item.user_id,
+        Product: item.Product,
+        User: item.User,
+        Order: item.Order
+    };
+}
+
+function seesStation(scope, stationId) {
+    return scope.stationIds.map(Number).includes(Number(stationId));
+}
+
+function fastOrder(order) {
+    return order?.is_fast_sale === true || order?.is_fast_sale === 1;
+}
+
+function showsOnKitchen(ticket) {
+    const item = ticket.OrderItem;
+    if (!item) return false;
+    if (item.status === 'Siparişte') return true;
+    return fastOrder(item.Order) && item.status === 'Ödendi';
+}
+
+async function finishTicket(ticket, transaction) {
+    const { OrderTicket, OrderItem } = require('../models');
+    await ticket.update({ status: 'Hazır' }, { transaction });
+    const pending = await OrderTicket.count({
+        where: { order_item_id: ticket.order_item_id, status: 'Siparişte' },
+        transaction
+    });
+    if (pending > 0) return null;
+    const item = await OrderItem.findByPk(ticket.order_item_id, {
+        transaction,
+        include: ticketItemInclude().include
+    });
+    if (!item) return null;
+    if (item.status === 'Ödendi') return fastOrder(item.Order) ? item : null;
+    if (item.status !== 'Siparişte') return null;
+    await item.update({ status: 'Hazır' }, { transaction });
+    return item;
+}
+
 exports.getKitchenOrders = async (req, res) => {
     try {
-        const { OrderItem, Order, Product, User, Table } = require('../models');
-        const items = await OrderItem.findAll({
-            where: { status: 'Siparişte', branch_id: req.user.branch_id },
+        const { OrderTicket, Station } = require('../models');
+        const scope = await kitchenScope(req.user);
+        if (scope.unassigned || !scope.stationIds.length) {
+            return res.status(200).json({
+                items: [],
+                cancelled: [],
+                unassigned: scope.unassigned,
+                stations: scope.stations
+            });
+        }
+        const tickets = await OrderTicket.findAll({
+            where: { branch_id: req.user.branch_id, status: 'Siparişte', station_id: scope.stationIds },
             include: [
-                { model: Product, attributes: ['id', 'name', 'instructions'] },
-                { model: User, attributes: ['name', 'surname'] }, // Garson bilgisi
-                {
-                    model: Order,
-                    required: true,
-                    where: { [Op.or]: [{ is_fast_sale: false }, { is_fast_sale: null }] },
-                    include: [{ model: Table, attributes: ['name'] }]
-                }
+                { model: Station, attributes: ['id', 'name'] },
+                ticketItemInclude()
             ],
             order: [['id', 'ASC']]
         });
-        res.status(200).json({ items, cancelled: listCancels(req.user.branch_id) });
+        const visibleTickets = tickets.filter(showsOnKitchen);
+        const visible = new Set(scope.stationIds.map(Number));
+        const cancelled = listCancels(req.user.branch_id).filter(row => (
+            (row.stationIds || []).some(id => visible.has(Number(id)))
+        ));
+        res.status(200).json({
+            items: visibleTickets.map(presentTicket),
+            cancelled,
+            unassigned: false,
+            stations: scope.stations
+        });
     } catch (error) {
         console.error('Mutfak siparişleri alınamadı:', error);
         res.status(500).json({ message: 'Mutfak siparişleri alınamadı.' });
     }
 };
 
-const readyItemInclude = () => {
-    const { Product, Order, Table } = require('../models');
-    return [
-        { model: Product, attributes: ['name'] },
-        { model: Order, include: [{ model: Table, attributes: ['name'] }] }
-    ];
-};
+async function readyTickets(req, ticketIds) {
+    const { OrderTicket, Station, sequelize } = require('../models');
+    const scope = await kitchenScope(req.user);
+    if (scope.unassigned) {
+        const error = new Error('İstasyon atanmadı.');
+        error.status = 403;
+        throw error;
+    }
+    const ids = [...new Set(ticketIds.map(id => parseInt(id, 10)).filter(Number.isInteger))];
+    if (!ids.length) {
+        const error = new Error('Ürün seçilmedi');
+        error.status = 400;
+        throw error;
+    }
+    const transaction = await sequelize.transaction();
+    try {
+        const tickets = await OrderTicket.findAll({
+            where: { id: ids, branch_id: req.user.branch_id, status: 'Siparişte' },
+            include: [{ model: Station, attributes: ['id', 'name'] }],
+            transaction,
+            lock: transaction.LOCK.UPDATE
+        });
+        if (tickets.length !== ids.length) {
+            const error = new Error('Seçilen fişler bu şubeye ait değil.');
+            error.status = 403;
+            throw error;
+        }
+        if (tickets.some(ticket => !seesStation(scope, ticket.station_id))) {
+            const error = new Error('Bu istasyonun fişi hazır işaretlenemez.');
+            error.status = 403;
+            throw error;
+        }
+        const readyItems = [];
+        for (const ticket of tickets) {
+            const item = await finishTicket(ticket, transaction);
+            if (item) readyItems.push(item);
+        }
+        await transaction.commit();
+        return {
+            stationIds: tickets.map(ticket => ticket.station_id),
+            readyItems
+        };
+    } catch (error) {
+        await transaction.rollback();
+        throw error;
+    }
+}
 
-// Aşçı "Hazır" butonuna bastığında
 exports.markItemReady = async (req, res) => {
     try {
-        const { OrderItem } = require('../models');
-        const item = await OrderItem.findOne({
-            where: { id: req.params.itemId, branch_id: req.user.branch_id },
-            include: readyItemInclude()
-        });
-
-        if (!item) return res.status(404).json({ message: 'Sipariş bulunamadı' });
-
-        await item.update({ status: 'Hazır' });
-
-        emitBranch(req, 'updateKitchen');
+        const result = await readyTickets(req, [req.params.itemId]);
+        emitKitchen(req, result.stationIds);
         emitBranch(req, 'updateTables');
-        await notifyItemOwners(req, [item]);
-
+        if (result.readyItems.length) await notifyItemOwners(req, result.readyItems);
         res.status(200).json({ message: 'Sipariş hazır olarak işaretlendi.' });
     } catch (error) {
         console.error('Sipariş hazır işaretlenemedi:', error);
-        res.status(400).json({ message: error.message });
+        res.status(error.status || 400).json({ message: error.message });
     }
 };
 
-// --- MUTFAK: TOPLU HAZIRLAMA MOTORU ---
 exports.markBulkReady = async (req, res) => {
     try {
-        const { OrderItem } = require('../models');
-        const { itemIds } = req.body;
-
-        if (!itemIds || itemIds.length === 0) return res.status(400).json({ message: 'Ürün seçilmedi' });
-
-        const owned = await OrderItem.findAll({
-            where: { id: itemIds, branch_id: req.user.branch_id },
-            include: readyItemInclude()
-        });
-        if (owned.length !== itemIds.length) return res.status(403).json({ message: 'Seçilen ürünler bu şubeye ait değil.' });
-
-        await OrderItem.update({ status: 'Hazır' }, { where: { id: itemIds, branch_id: req.user.branch_id } });
-
-        emitBranch(req, 'updateKitchen');
+        const result = await readyTickets(req, req.body.itemIds || []);
+        emitKitchen(req, result.stationIds);
         emitBranch(req, 'updateTables');
-        await notifyItemOwners(req, owned);
-
+        if (result.readyItems.length) await notifyItemOwners(req, result.readyItems);
         res.status(200).json({ message: 'Tümü hazır' });
     } catch (error) {
         console.error('Toplu hazır hatası:', error);
-        res.status(500).json({ message: 'Siparişler hazır işaretlenemedi.' });
+        res.status(error.status || 500).json({ message: error.message || 'Siparişler hazır işaretlenemedi.' });
     }
 };
 
 exports.recallItem = async (req, res) => {
     try {
-        const { OrderItem } = require('../models');
-        const item = await OrderItem.findOne({
-            where: { id: req.params.itemId, branch_id: req.user.branch_id }
-        });
-        if (!item) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
-        if (item.status !== 'Hazır') return res.status(400).json({ message: 'Bu satır geri alınamaz.' });
-
-        await item.update({ status: 'Siparişte', served_at: null });
-        emitBranch(req, 'updateKitchen');
-        emitBranch(req, 'updateTables');
-        res.status(200).json({ message: 'Satır fişe alındı.' });
+        const { OrderTicket, OrderItem, Station, sequelize } = require('../models');
+        const scope = await kitchenScope(req.user);
+        const transaction = await sequelize.transaction();
+        try {
+            const ticket = await OrderTicket.findOne({
+                where: { id: req.params.itemId, branch_id: req.user.branch_id },
+                include: [{ model: Station, attributes: ['id', 'name'] }, { model: OrderItem }],
+                transaction,
+                lock: transaction.LOCK.UPDATE
+            });
+            if (!ticket) {
+                await transaction.rollback();
+                return res.status(404).json({ message: 'Sipariş bulunamadı.' });
+            }
+            if (!seesStation(scope, ticket.station_id)) {
+                await transaction.rollback();
+                return res.status(403).json({ message: 'Bu fiş geri alınamaz.' });
+            }
+            if (ticket.status !== 'Hazır') {
+                await transaction.rollback();
+                return res.status(400).json({ message: 'Bu satır geri alınamaz.' });
+            }
+            const item = ticket.OrderItem;
+            if (!item || item.status === 'Ödendi' || item.status === 'İptal') {
+                await transaction.rollback();
+                return res.status(400).json({ message: 'Ödenmiş satır geri alınamaz.' });
+            }
+            await ticket.update({ status: 'Siparişte' }, { transaction });
+            await item.update({ status: 'Siparişte', served_at: null }, { transaction });
+            await transaction.commit();
+            emitKitchen(req, [ticket.station_id]);
+            emitBranch(req, 'updateTables');
+            res.status(200).json({ message: 'Satır fişe alındı.' });
+        } catch (error) {
+            await transaction.rollback();
+            throw error;
+        }
     } catch (error) {
         console.error('Satır geri alınamadı:', error);
         res.status(400).json({ message: 'Satır geri alınamadı.' });
     }
 };
 
-// Mutfak Geçmişi (Radar)
-exports.getKitchenHistory = async (req, res) => {
+exports.reprintTicket = async (req, res) => {
     try {
-        const { OrderItem, Product, Order, Table, User } = require('../models'); // User eklendi
-        const history = await OrderItem.findAll({
-            where: { status: 'Hazır', branch_id: req.user.branch_id },
-            limit: 20, // Biraz daha fazla görelim
-            order: [['updated_at', 'DESC']], // Son tamamlanan en üstte
+        const { OrderTicket, OrderItem, Station, Product, Order, Table } = require('../models');
+        const scope = await kitchenScope(req.user);
+        if (scope.unassigned) return res.status(403).json({ message: 'İstasyon atanmadı.' });
+        const ticket = await OrderTicket.findOne({
+            where: { id: req.params.itemId, branch_id: req.user.branch_id },
             include: [
-                { model: Product, attributes: ['name'] },
-                { model: User, attributes: ['name', 'surname'] }, // Garson/Personel bilgisi
-                { model: Order, include: [{ model: Table, attributes: ['name'] }] }
+                { model: Station, attributes: ['id', 'name'] },
+                {
+                    model: OrderItem,
+                    required: true,
+                    include: [
+                        { model: Product, attributes: ['name'] },
+                        { model: Order, include: [{ model: Table, attributes: ['name'] }] }
+                    ]
+                }
             ]
         });
-        res.status(200).json(history);
+        if (!ticket) return res.status(404).json({ message: 'Sipariş bulunamadı.' });
+        if (!seesStation(scope, ticket.station_id)) return res.status(403).json({ message: 'Bu fiş basılamaz.' });
+        const item = ticket.OrderItem;
+        const order = item.Order;
+        const fast = order?.is_fast_sale === true || order?.is_fast_sale === 1;
+        const queued = await queueForTickets([{
+            ticket,
+            quantity: item.quantity,
+            place: fast ? 'Hızlı satış' : (order?.Table?.name || 'Masa'),
+            stationName: ticket.Station?.name || '',
+            productName: item.Product?.name || 'Ürün',
+            optionsText: optionText(item.selected_options),
+            note: item.note,
+            slipAt: item.created_at || item.createdAt || new Date(),
+            isCopy: true
+        }]);
+        if (!queued) return res.status(400).json({ message: 'İstasyona bağlı yazıcı yok.' });
+        emitStationPrint(req);
+        res.status(200).json({ message: 'Kopya kuyruğa alındı.' });
+    } catch (error) {
+        console.error('Fiş kuyruğa alınamadı:', error);
+        res.status(error.status || 500).json({ message: error.status ? error.message : 'Fiş kuyruğa alınamadı.' });
+    }
+};
+
+exports.getKitchenHistory = async (req, res) => {
+    try {
+        const { OrderTicket, Station } = require('../models');
+        const scope = await kitchenScope(req.user);
+        if (scope.unassigned || !scope.stationIds.length) return res.status(200).json([]);
+        const history = await OrderTicket.findAll({
+            where: { status: 'Hazır', branch_id: req.user.branch_id, station_id: scope.stationIds },
+            limit: 20,
+            order: [['updated_at', 'DESC']],
+            include: [
+                { model: Station, attributes: ['id', 'name'] },
+                ticketItemInclude()
+            ]
+        });
+        res.status(200).json(history.map(presentTicket));
     } catch (error) {
         console.error('Mutfak geçmişi alınamadı:', error);
         res.status(500).json({ message: 'Mutfak geçmişi alınamadı.' });
@@ -454,6 +623,8 @@ exports.payFastSale = async (req, res) => {
             status: result.isFullyPaid ? 'Kapatıldı' : 'Ödendi'
         });
         emitBranch(req, 'updateDashboard');
+        emitKitchen(req, result.stationIds);
+        if (result.queued) emitStationPrint(req);
         res.status(200).json(result);
     } catch (error) { res.status(400).json({ message: error.message }); }
 };

@@ -1,4 +1,5 @@
 const { Company, Branch, User, sequelize } = require('../models');
+const { seedCompanyStations } = require('../services/stationService');
 const { cleanAccent, cleanLogo } = require('../utils/brandInput');
 
 const PIN = /^\d{4}$/;
@@ -59,6 +60,7 @@ exports.createCompany = async (req, res) => {
                 branch_id: null
             }, { transaction: t });
             await t.commit();
+            await seedCompanyStations(company.id);
 
             res.status(201).json({
                 message: 'Firma oluşturuldu.',

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { HashRouter as Router, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import api from './services/api';
 import { applyBrand, readBrand, refreshBrand } from './utils/brand';
 
@@ -60,6 +61,58 @@ function CashierGate() {
       navigate('/');
     }
   }, [location.pathname, navigate]);
+
+  const printing = location.pathname !== '/' && location.pathname !== '/super-admin';
+
+  useEffect(() => {
+    if (!printing || !window.electronAPI?.printStationSlip) return undefined;
+    const token = localStorage.getItem('token');
+    if (!token) return undefined;
+    let stopped = false;
+    let running = false;
+    let again = false;
+    const socket = io(api.defaults.baseURL.replace(/\/api\/?$/, ''), { auth: { token } });
+
+    const drain = async () => {
+      if (stopped) return;
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          again = false;
+          if (stopped) break;
+          const response = await api.post('/prints/claim');
+          const jobs = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
+          for (const job of jobs) {
+            let result = { success: false, message: 'Fiş basılamadı' };
+            try {
+              result = await window.electronAPI.printStationSlip(job);
+            } catch (error) {
+              result = { success: false, message: error?.message || 'Fiş basılamadı' };
+            }
+            if (result?.success) await api.post('/prints/done', { ids: [job.id] });
+            else await api.post('/prints/fail', { ids: [job.id], error: result?.message || 'Fiş basılamadı' });
+          }
+        } while (again && !stopped);
+      } catch (error) {
+        /* yazıcı kapalıysa kuyruk sunucuda kalır */
+      } finally {
+        running = false;
+      }
+    };
+
+    socket.on('stationPrint', drain);
+    const timer = setInterval(drain, 15000);
+    drain();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      socket.disconnect();
+    };
+  }, [printing]);
 
   return (
       <>

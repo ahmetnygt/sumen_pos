@@ -99,6 +99,38 @@
     font-size: 15px;
 }
 
+.station-switch {
+    display: flex;
+    gap: 8px;
+    padding: 12px 20px 0;
+    overflow-x: auto;
+}
+
+.station-switch button,
+.station-back {
+    border: 1px solid #333;
+    background: transparent;
+    color: #ccc;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font: inherit;
+}
+
+.station-switch button.active {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.station-back {
+    margin-left: 12px;
+}
+
+.station-tag {
+    margin-left: 8px;
+    color: var(--accent);
+    font-size: 12px;
+}
+
 .ticket-card {
     background: #111;
     border: 1px solid #2a2a2a;
@@ -249,6 +281,29 @@
     color: #050505;
 }
 
+.line-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 0 0 64px;
+}
+
+.print-btn {
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid #2a2a2a;
+    background: #111;
+    color: #d0d0d0;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.print-btn:hover,
+.print-btn:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
 .ticket-footer {
     padding: 12px 12px 14px;
 }
@@ -385,6 +440,21 @@
     font-size: 11px;
     color: #777;
     font-weight: 600;
+}
+
+.history-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.history-actions .print-btn,
+.history-actions .recall-btn {
+    flex: 1;
+    margin-top: 0;
+    height: auto;
+    padding: 8px 10px;
+    font-size: 12px;
 }
 
 .recall-btn {

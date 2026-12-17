@@ -11,4 +11,21 @@ function emitUser(req, userId, event, payload) {
     io.to(`user-${userId}`).emit(event, payload);
 }
 
-module.exports = { emitBranch, emitUser };
+function emitStationPrint(req) {
+    const io = req.app?.get?.('io');
+    const branchId = req.user?.branch_id;
+    if (!io || !branchId) return;
+    io.to(`branch-${branchId}`).emit('stationPrint');
+}
+
+function emitKitchen(req, stationIds) {
+    const io = req.app.get('io');
+    const branchId = req.user?.branch_id;
+    if (!io || !branchId) return;
+    const ids = [...new Set((stationIds || []).map(id => Number(id)).filter(Number.isInteger))];
+    if (!ids.length) return;
+    io.to(`kitchen-branch-${branchId}`).emit('updateKitchen');
+    ids.forEach(id => io.to(`kitchen-${branchId}-${id}`).emit('updateKitchen'));
+}
+
+module.exports = { emitBranch, emitUser, emitKitchen, emitStationPrint };

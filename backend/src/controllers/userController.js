@@ -1,4 +1,5 @@
-const { User, Branch, Order } = require('../models');
+const { User, Branch, Order, Station, UserStation } = require('../models');
+const { replaceUserStations } = require('../services/stationService');
 
 const ROLES = ['Admin', 'Kasa', 'Garson', 'Mutfak'];
 const PIN = /^\d{4}$/;
@@ -16,7 +17,8 @@ function publicStaff(user) {
         user_pin: user.user_pin,
         role: user.role,
         can_count_stock: canCountStock(user.role, user.can_count_stock),
-        branch_id: user.branch_id
+        branch_id: user.branch_id,
+        station_ids: (user.Stations || []).map(station => station.id)
     };
 }
 
@@ -29,7 +31,10 @@ exports.getAllUsers = async (req, res) => {
         const users = await User.findAll({
             where: { company_id: req.user.company_id },
             ...safeUser,
-            include: [{ model: Branch, attributes: ['id', 'name', 'code'] }],
+            include: [
+                { model: Branch, attributes: ['id', 'name', 'code'] },
+                { model: Station, as: 'Stations', attributes: ['id', 'name'], through: { attributes: [] } }
+            ],
             order: [['id', 'ASC']]
         });
         res.status(200).json(users);
@@ -70,6 +75,10 @@ exports.createUser = async (req, res) => {
             company_id: req.user.company_id,
             branch_id: assignedBranch ? assignedBranch.id : null
         });
+        if (role === 'Mutfak') await replaceUserStations(user, req.body.station_ids || []);
+        await user.reload({
+            include: [{ model: Station, as: 'Stations', attributes: ['id', 'name'], through: { attributes: [] } }]
+        });
 
         res.status(201).json({
             message: 'Personel eklendi.',
@@ -78,7 +87,7 @@ exports.createUser = async (req, res) => {
     } catch (error) {
         console.error("VERİTABANI KAYIT HATASI:", error);
         console.error('Personel eklenemedi:', error);
-        res.status(400).json({ message: 'Ekleme başarısız!' });
+        res.status(error.status || 400).json({ message: error.status ? error.message : 'Ekleme başarısız!' });
     }
 };
 
@@ -125,6 +134,11 @@ exports.updateUser = async (req, res) => {
         };
         if (password) patch.pass_pin = String(password);
         await user.update(patch);
+        if (nextRole !== 'Mutfak') await UserStation.destroy({ where: { user_id: user.id } });
+        else if (Array.isArray(req.body.station_ids)) await replaceUserStations(user, req.body.station_ids);
+        await user.reload({
+            include: [{ model: Station, as: 'Stations', attributes: ['id', 'name'], through: { attributes: [] } }]
+        });
 
         res.status(200).json({
             message: 'Personel güncellendi.',
@@ -132,7 +146,7 @@ exports.updateUser = async (req, res) => {
         });
     } catch (error) {
         console.error('Personel güncellenemedi:', error);
-        res.status(400).json({ message: 'Güncelleme başarısız.' });
+        res.status(error.status || 400).json({ message: error.status ? error.message : 'Güncelleme başarısız.' });
     }
 };
 
@@ -149,6 +163,7 @@ exports.deleteUser = async (req, res) => {
             return res.status(400).json({ message: 'Bu personelin sipariş kaydı var, silinemez. PIN’ini değiştirin.' });
         }
 
+        await UserStation.destroy({ where: { user_id: user.id } });
         await user.destroy();
         res.status(200).json({ message: 'Personel silindi.' });
     } catch (error) {

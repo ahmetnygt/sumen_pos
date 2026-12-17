@@ -11,8 +11,8 @@ for (const file of [dbFile, `${dbFile}-journal`, `${dbFile}-wal`, `${dbFile}-shm
 }
 
 const {
-    sequelize, Company, Branch, User, Table, Product, Ingredient, Recipe, BranchStock, Order, OrderItem, FloorDecoration, FloorSalon,
-    StockMovement, SystemLog
+    sequelize, Company, Branch, User, Table, Product, Ingredient, Recipe, BranchStock, Order, OrderItem, FloorDecoration, FloorSalon, Category,
+    StockMovement, SystemLog, Station, BranchStation, ProductStation, UserStation, OrderTicket, PrintJob
 } = require('../src/models');
 const reservationController = require('../src/controllers/reservationController');
 const orderService = require('../src/services/orderService');
@@ -25,6 +25,10 @@ const stockCountController = require('../src/controllers/stockCountController');
 const goodsReceiptController = require('../src/controllers/goodsReceiptController');
 const inventoryService = require('../src/services/inventoryService');
 const orderController = require('../src/controllers/orderController');
+const menuController = require('../src/controllers/menuController');
+const { clearUnpaidFastTickets, deleteStation } = require('../src/services/stationService');
+const printerController = require('../src/controllers/printerController');
+const printController = require('../src/controllers/printController');
 const { shouldSeedLocalDummy, seedLocalDummy } = require('../src/seed/localDummy');
 const { isAllowedOrigin } = require('../src/utils/corsOrigins');
 
@@ -568,6 +572,444 @@ async function main() {
     assert(cleared.statusCode === 200 && cleared.body.lines.length === 0, 'kayıt satırları baştan yazmalı');
 
     console.log('FAZ6_OK');
+
+    const kitchenStation = await Station.create({ company_id: company.id, name: 'Mutfak' });
+    const barStation = await Station.create({ company_id: company.id, name: 'Bar' });
+    await BranchStation.bulkCreate([
+        { branch_id: branch.id, station_id: kitchenStation.id, is_enabled: true },
+        { branch_id: branch.id, station_id: barStation.id, is_enabled: true },
+        { branch_id: keep.id, station_id: barStation.id, is_enabled: false }
+    ]);
+    const dual = await Product.create({ name: 'Irish', price: 80, company_id: company.id, is_active: true });
+    const cashOnly = await Product.create({ name: 'Maden Suyu', price: 10, company_id: company.id, is_active: true });
+    const barOnly = await Product.create({ name: 'Bira', price: 40, company_id: company.id, is_active: true });
+    await ProductStation.bulkCreate([
+        { product_id: dual.id, station_id: kitchenStation.id },
+        { product_id: dual.id, station_id: barStation.id },
+        { product_id: barOnly.id, station_id: barStation.id }
+    ]);
+    const stationWaiter = await User.create({
+        name: 'Garson', surname: 'Fis', user_pin: '3101', pass_pin: '3101', role: 'Garson',
+        company_id: company.id, branch_id: branch.id
+    });
+    const stationTable = await Table.create({ name: 'Masa Istasyon', branch_id: branch.id, status: 'Boş' });
+    await orderService.addItemsToOrder(
+        stationTable.id, stationWaiter.id,
+        [{ productId: dual.id, quantity: 1 }, { productId: cashOnly.id, quantity: 1 }],
+        branch.id, company.id, false
+    );
+    const dualItem = await OrderItem.findOne({ where: { product_id: dual.id } });
+    const cashItem = await OrderItem.findOne({ where: { product_id: cashOnly.id } });
+    const dualTickets = await OrderTicket.findAll({ where: { order_item_id: dualItem.id } });
+    assert(dualTickets.length === 2, 'iki istasyonlu ürün iki fiş açmalı');
+    assert(await OrderTicket.count({ where: { order_item_id: cashItem.id } }) === 0, 'istasyonsuz ürün fiş açmamalı');
+
+    const closedTable = await Table.create({ name: 'Kapali Bar', branch_id: keep.id, status: 'Boş' });
+    await orderService.addItemsToOrder(
+        closedTable.id, cashier.id,
+        [{ productId: barOnly.id, quantity: 1 }],
+        keep.id, company.id, false
+    );
+    const closedItem = await OrderItem.findOne({ where: { product_id: barOnly.id, branch_id: keep.id } });
+    assert(await OrderTicket.count({ where: { order_item_id: closedItem.id } }) === 0, 'şubede kapalı istasyon atlanmalı');
+
+    const quietKitchen = { get() { return null; } };
+    const bareCook = await User.create({
+        name: 'Asci', surname: 'Bos', user_pin: '3102', pass_pin: '3102', role: 'Mutfak',
+        company_id: company.id, branch_id: branch.id
+    });
+    const bareView = await invoke(orderController.getKitchenOrders, {
+        user: { id: bareCook.id, role: 'Mutfak', branch_id: branch.id, company_id: company.id }
+    });
+    assert(
+        bareView.statusCode === 200 && bareView.body.unassigned === true && bareView.body.items.length === 0,
+        'atanmamış mutfak personeli boş liste almalı'
+    );
+
+    const barCook = await User.create({
+        name: 'Bar', surname: 'Ci', user_pin: '3103', pass_pin: '3103', role: 'Mutfak',
+        company_id: company.id, branch_id: branch.id
+    });
+    await UserStation.create({ user_id: barCook.id, station_id: barStation.id });
+    const barActor = { id: barCook.id, role: 'Mutfak', branch_id: branch.id, company_id: company.id, app: quietKitchen };
+    const barView = await invoke(orderController.getKitchenOrders, { user: barActor });
+    assert(
+        barView.statusCode === 200 && barView.body.items.length === 1 && barView.body.items[0].station_id === barStation.id,
+        'bar personeli mutfak fişini görmemeli'
+    );
+
+    const kitchenCook = await User.create({
+        name: 'Asci', surname: 'Var', user_pin: '3104', pass_pin: '3104', role: 'Mutfak',
+        company_id: company.id, branch_id: branch.id
+    });
+    await UserStation.create({ user_id: kitchenCook.id, station_id: kitchenStation.id });
+    const kitchenActor = { id: kitchenCook.id, role: 'Mutfak', branch_id: branch.id, company_id: company.id };
+    const kitchenTicket = dualTickets.find(ticket => ticket.station_id === kitchenStation.id);
+    const barTicket = dualTickets.find(ticket => ticket.station_id === barStation.id);
+    const oneReady = await invoke(orderController.markItemReady, {
+        app: quietKitchen,
+        user: kitchenActor,
+        params: { itemId: String(kitchenTicket.id) }
+    });
+    await dualItem.reload();
+    assert(oneReady.statusCode === 200 && dualItem.status === 'Siparişte', 'tek fiş satırı hazır yapmamalı');
+
+    await orderService.addItemsToOrder(
+        stationTable.id, stationWaiter.id,
+        [{ productId: dual.id, quantity: 1 }],
+        branch.id, company.id, false
+    );
+    await kitchenTicket.reload();
+    assert(kitchenTicket.status === 'Siparişte', 'adet artışı hazır fişi geri almalı');
+
+    const readyAgain = await invoke(orderController.markItemReady, {
+        app: quietKitchen,
+        user: kitchenActor,
+        params: { itemId: String(kitchenTicket.id) }
+    });
+    const bothReady = await invoke(orderController.markItemReady, {
+        app: quietKitchen,
+        user: barActor,
+        params: { itemId: String(barTicket.id) }
+    });
+    await dualItem.reload();
+    assert(readyAgain.statusCode === 200 && bothReady.statusCode === 200 && dualItem.status === 'Hazır', 'iki fiş satırı hazır yapmalı');
+
+    const recalled = await invoke(orderController.recallItem, {
+        app: quietKitchen,
+        user: barActor,
+        params: { itemId: String(barTicket.id) }
+    });
+    await dualItem.reload();
+    assert(recalled.statusCode === 200 && dualItem.status === 'Siparişte', 'tek fişi geri almak satırı siparişte yapmalı');
+
+    const removed = await orderService.cancelOrderItem(dualItem.id, branch.id);
+    assert(await OrderTicket.count({ where: { order_item_id: dualItem.id } }) === 0, 'iptal fişleri silmeli');
+    assert((removed.cancelled.stationIds || []).length === 2, 'iptal her istasyonu taşımalı');
+
+    console.log('FAZ_STATION_OK');
+
+    await orderService.addFastItems(
+        cashier.id,
+        [{ productId: dual.id, quantity: 2 }, { productId: cashOnly.id, quantity: 1 }],
+        branch.id, company.id, false
+    );
+    const fastOrder = await Order.findOne({ where: { user_id: cashier.id, branch_id: branch.id, is_fast_sale: true, status: 'Açık' } });
+    const fastDual = await OrderItem.findOne({ where: { order_id: fastOrder.id, product_id: dual.id } });
+    const fastCash = await OrderItem.findOne({ where: { order_id: fastOrder.id, product_id: cashOnly.id } });
+    assert(await OrderTicket.count({ where: { order_item_id: fastDual.id } }) === 0, 'hızlı satış eklemek fiş açmamalı');
+    await OrderTicket.create({
+        order_item_id: fastDual.id, station_id: kitchenStation.id, branch_id: branch.id, status: 'Siparişte'
+    });
+    await clearUnpaidFastTickets();
+    assert(await OrderTicket.count({ where: { order_item_id: fastDual.id } }) === 0, 'ödenmemiş hızlı satış fişi silinmeli');
+
+    const partPay = await orderService.payFastSale(80, 'Nakit', branch.id, cashier.id, [{ id: fastDual.id, qty: 1 }]);
+    const paidSlice = await OrderItem.findOne({ where: { order_id: fastOrder.id, product_id: dual.id, status: 'Ödendi' } });
+    const remain = await OrderItem.findOne({ where: { order_id: fastOrder.id, product_id: dual.id, status: 'Siparişte' } });
+    assert(partPay.stationIds.length === 2, 'tahsilat açık istasyonları dönmeli');
+    assert(
+        paidSlice.quantity === 1 && await OrderTicket.count({ where: { order_item_id: paidSlice.id } }) === 2,
+        'ödenen adet açık istasyonlara fiş açmalı'
+    );
+    assert(
+        remain.quantity === 1 && await OrderTicket.count({ where: { order_item_id: remain.id } }) === 0,
+        'ödenmemiş kalan fiş açmamalı'
+    );
+
+    const lump = await orderService.payFastSale(5, 'Nakit', branch.id, cashier.id, []);
+    assert(lump.stationIds.length === 0, 'tutar olarak kısmi tahsilat fiş açmamalı');
+    assert(await OrderTicket.count({ where: { order_item_id: fastCash.id } }) === 0, 'istasyonsuz ürün fiş açmamalı');
+
+    const fastView = await invoke(orderController.getKitchenOrders, { user: kitchenActor });
+    const shown = fastView.body.items.filter(row => row.order_item_id === paidSlice.id);
+    assert(
+        shown.length === 1 && shown[0].Order.is_fast_sale,
+        'ödenmiş fiş hazır denene kadar listede kalmalı'
+    );
+    const paidKitchen = await OrderTicket.findOne({ where: { order_item_id: paidSlice.id, station_id: kitchenStation.id } });
+    const paidBar = await OrderTicket.findOne({ where: { order_item_id: paidSlice.id, station_id: barStation.id } });
+    await invoke(orderController.markItemReady, {
+        app: quietKitchen,
+        user: kitchenActor,
+        params: { itemId: String(paidKitchen.id) }
+    });
+    await paidSlice.reload();
+    assert(paidSlice.status === 'Ödendi', 'tek fiş ödenmiş satırı bitirmemeli');
+    await invoke(orderController.markItemReady, {
+        app: quietKitchen,
+        user: barActor,
+        params: { itemId: String(paidBar.id) }
+    });
+    await paidSlice.reload();
+    await paidBar.reload();
+    assert(paidSlice.status === 'Ödendi' && paidBar.status === 'Hazır', 'bütün fişler bitince satır ödendi kalmalı');
+    const blockedRecall = await invoke(orderController.recallItem, {
+        app: quietKitchen,
+        user: barActor,
+        params: { itemId: String(paidBar.id) }
+    });
+    await paidSlice.reload();
+    await paidBar.reload();
+    assert(
+        blockedRecall.statusCode === 400 && paidSlice.status === 'Ödendi' && paidBar.status === 'Hazır',
+        'ödenmiş satır geri alınamaz'
+    );
+    await clearUnpaidFastTickets();
+    assert(await OrderTicket.count({ where: { order_item_id: paidSlice.id } }) === 2, 'ödenmiş fiş silinmemeli');
+
+    const closedFast = await orderService.payFastSale(lump.remaining, 'Nakit', branch.id, cashier.id, []);
+    await remain.reload();
+    assert(closedFast.isFullyPaid && remain.status === 'Ödendi', 'hesap kapanınca kalan satır ödenmeli');
+    assert(await OrderTicket.count({ where: { order_item_id: remain.id } }) === 2, 'kapanışta açık istasyonlara fiş açılmalı');
+    assert(await OrderTicket.count({ where: { order_item_id: fastCash.id } }) === 0, 'istasyonsuz ürün fiş açmamalı');
+
+    await orderService.addFastItems(cashier.id, [{ productId: barOnly.id, quantity: 1 }], keep.id, company.id, false);
+    const skippedPay = await orderService.payFastSale(40, 'Nakit', keep.id, cashier.id, []);
+    const keepOrder = await Order.findOne({ where: { branch_id: keep.id, user_id: cashier.id, is_fast_sale: true } });
+    const keepLine = await OrderItem.findOne({ where: { order_id: keepOrder.id, product_id: barOnly.id } });
+    assert(
+        skippedPay.stationIds.length === 0 && await OrderTicket.count({ where: { order_item_id: keepLine.id } }) === 0,
+        'şubede kapalı istasyon atlanmalı'
+    );
+
+    const drinks = await Category.create({ name: 'Icecek', company_id: company.id });
+    const food = await Category.create({ name: 'Yemek', company_id: company.id });
+    await dual.update({ category_id: drinks.id });
+    await barOnly.update({ category_id: drinks.id });
+    await cashOnly.update({ category_id: food.id });
+    const ticketsBefore = (await OrderTicket.findAll({
+        where: { order_item_id: remain.id },
+        order: [['station_id', 'ASC']]
+    })).map(ticket => ticket.station_id);
+    const applied = await invoke(menuController.applyCategoryStations, {
+        user: { id: admin.id, role: 'Admin', company_id: company.id },
+        params: { id: String(drinks.id) },
+        body: { station_ids: [kitchenStation.id] }
+    });
+    const dualLinks = await ProductStation.findAll({ where: { product_id: dual.id } });
+    const barLinks = await ProductStation.findAll({ where: { product_id: barOnly.id } });
+    const ticketsAfter = (await OrderTicket.findAll({
+        where: { order_item_id: remain.id },
+        order: [['station_id', 'ASC']]
+    })).map(ticket => ticket.station_id);
+    assert(applied.statusCode === 200 && applied.body.updated === 2, 'kategori ürünlere yazılmalı');
+    assert(dualLinks.length === 1 && Number(dualLinks[0].station_id) === kitchenStation.id, 'seçim eski istasyonun yerine geçmeli');
+    assert(barLinks.length === 1 && Number(barLinks[0].station_id) === kitchenStation.id, 'kategorideki diğer ürün de yazılmalı');
+    assert(await ProductStation.count({ where: { product_id: cashOnly.id } }) === 0, 'başka kategori değişmemeli');
+    assert(ticketsBefore.join() === ticketsAfter.join() && ticketsAfter.length === 2, 'açık fiş yeniden yazılmamalı');
+
+    const wiped = await invoke(menuController.applyCategoryStations, {
+        user: { id: admin.id, role: 'Admin', company_id: company.id },
+        params: { id: String(drinks.id) },
+        body: { station_ids: [] }
+    });
+    const fresh = await Product.create({
+        name: 'Yeni Bira', price: 30, company_id: company.id, category_id: drinks.id, is_active: true
+    });
+    assert(wiped.statusCode === 200 && await ProductStation.count({ where: { product_id: dual.id } }) === 0, 'boş seçim ürünü yalnız kasaya almalı');
+    assert(await ProductStation.count({ where: { product_id: fresh.id } }) === 0, 'yeni ürün kategori seçimini almamalı');
+    assert(
+        (await OrderTicket.findAll({ where: { order_item_id: remain.id } })).length === 2,
+        'açık fiş kategori yazımından sonra durmalı'
+    );
+
+    console.log('FAZ_FAST_OK');
+
+    const printerActor = { id: cashier.id, role: 'Kasa', company_id: company.id, branch_id: branch.id };
+    const keepPrinterActor = { id: cashier.id, role: 'Kasa', company_id: company.id, branch_id: keep.id };
+    const barPrinter = await invoke(printerController.create, {
+        user: printerActor,
+        body: {
+            name: 'Bar Yazici',
+            connection: 'network',
+            host: '10.0.0.8',
+            port: '',
+            is_cash: true,
+            station_ids: [kitchenStation.id]
+        }
+    });
+    assert(
+        barPrinter.statusCode === 201
+        && barPrinter.body.is_cash === true
+        && barPrinter.body.port === 9100
+        && barPrinter.body.station_ids.length === 1,
+        'adresten ağ yazıcısı ve istasyon bağı kaydolmalı'
+    );
+    const usbRejected = await invoke(printerController.create, {
+        user: printerActor,
+        body: { name: 'Usb Bos', connection: 'usb' }
+    });
+    assert(usbRejected.statusCode === 400, 'USB numarasız yazıcı reddedilmeli');
+    const cashPrinter = await invoke(printerController.create, {
+        user: printerActor,
+        body: {
+            name: 'Kasa Yazici',
+            connection: 'network',
+            host: '10.0.0.9',
+            port: 9100,
+            is_cash: true,
+            station_ids: []
+        }
+    });
+    const homeList = await invoke(printerController.list, { user: printerActor });
+    const firstCash = homeList.body.printers.find(printer => printer.id === barPrinter.body.id);
+    assert(
+        cashPrinter.statusCode === 201
+        && cashPrinter.body.is_cash === true
+        && firstCash.is_cash === false,
+        'ikinci kasa bağı ilkinin kasa bağını kaldırmalı'
+    );
+    await invoke(printerController.create, {
+        user: keepPrinterActor,
+        body: { name: 'Depo', connection: 'network', host: '10.0.0.7' }
+    });
+    const afterOther = await invoke(printerController.list, { user: printerActor });
+    const keepView = await invoke(printerController.list, { user: keepPrinterActor });
+    assert(
+        !afterOther.body.printers.some(printer => printer.name === 'Depo')
+        && !keepView.body.printers.some(printer => printer.id === cashPrinter.body.id),
+        'başka şubenin yazıcısı görünmemeli'
+    );
+    const otherCompany = await Company.create({ name: 'Baska', code: '1098' });
+    const foreignStation = await Station.create({ company_id: otherCompany.id, name: 'Mutfak' });
+    const foreignBind = await invoke(printerController.bind, {
+        user: printerActor,
+        params: { id: String(cashPrinter.body.id) },
+        body: { is_cash: true, station_ids: [foreignStation.id] }
+    });
+    assert(foreignBind.statusCode === 400, 'başka firmanın istasyonu bağlanmamalı');
+    const tempStation = await Station.create({ company_id: company.id, name: 'Gecici Yazici' });
+    const linked = await invoke(printerController.bind, {
+        user: printerActor,
+        params: { id: String(cashPrinter.body.id) },
+        body: { is_cash: true, station_ids: [tempStation.id] }
+    });
+    assert(linked.statusCode === 200 && linked.body.station_ids.length === 1, 'istasyon bağı yazılmalı');
+    await deleteStation(company.id, tempStation.id);
+    const afterDelete = await invoke(printerController.list, { user: printerActor });
+    const stillCash = afterDelete.body.printers.find(printer => printer.id === cashPrinter.body.id);
+    assert(
+        stillCash.is_cash === true && stillCash.station_ids.length === 0,
+        'istasyon silinince bağ kalkmalı'
+    );
+
+    console.log('FAZ_PRINTER_OK');
+
+    assert(await PrintJob.count() === 0, 'eski fişler kuyruğa yazılmamalı');
+    const slipProduct = await Product.create({ name: 'Baski', price: 10, company_id: company.id, is_active: true });
+    await ProductStation.create({ product_id: slipProduct.id, station_id: kitchenStation.id });
+    await ProductStation.create({ product_id: slipProduct.id, station_id: barStation.id });
+    const slipTable = await Table.create({ name: 'Baski Masa', branch_id: branch.id, status: 'Boş' });
+    await orderService.addItemsToOrder(
+        slipTable.id, cashier.id,
+        [{ productId: slipProduct.id, quantity: 2, note: 'az buz' }],
+        branch.id, company.id, false
+    );
+    const slipOrder = await Order.findOne({ where: { table_id: slipTable.id, branch_id: branch.id, status: 'Açık' } });
+    const slipItem = await OrderItem.findOne({ where: { order_id: slipOrder.id, product_id: slipProduct.id } });
+    const slipTickets = await OrderTicket.findAll({ where: { order_item_id: slipItem.id } });
+    const kitchenSlip = slipTickets.find(ticket => ticket.station_id === kitchenStation.id);
+    const barSlip = slipTickets.find(ticket => ticket.station_id === barStation.id);
+    const firstJobs = await PrintJob.findAll({ where: { order_ticket_id: kitchenSlip.id }, order: [['id', 'ASC']] });
+    assert(
+        firstJobs.length === 1
+        && firstJobs[0].quantity === 2
+        && firstJobs[0].place === 'Baski Masa'
+        && firstJobs[0].station_name === 'Mutfak'
+        && firstJobs[0].product_name === 'Baski'
+        && firstJobs[0].note === 'az buz'
+        && !firstJobs[0].is_copy,
+        'ilk masa kaydı kuyruğa girmeli'
+    );
+    assert(await PrintJob.count({ where: { order_ticket_id: barSlip.id } }) === 0, 'yazıcısız istasyon kuyruk açmamalı');
+
+    await orderService.addItemsToOrder(
+        slipTable.id, cashier.id,
+        [{ productId: slipProduct.id, quantity: 1, note: 'az buz' }],
+        branch.id, company.id, false
+    );
+    const addedJobs = await PrintJob.findAll({ where: { order_ticket_id: kitchenSlip.id }, order: [['id', 'ASC']] });
+    assert(
+        addedJobs.length === 2 && addedJobs[0].quantity === 2 && addedJobs[1].quantity === 1,
+        'eklenen adet ayrı ve küçük adetle girmeli'
+    );
+
+    const beforeFast = await PrintJob.count();
+    await orderService.addFastItems(
+        cashier.id,
+        [{ productId: slipProduct.id, quantity: 2 }],
+        branch.id, company.id, false
+    );
+    assert(await PrintJob.count() === beforeFast, 'hızlı satış ödemeden önce kuyruğa girmemeli');
+    const printFastOrder = await Order.findOne({
+        where: { branch_id: branch.id, user_id: cashier.id, is_fast_sale: true, status: 'Açık' }
+    });
+    const fastLine = await OrderItem.findOne({
+        where: { order_id: printFastOrder.id, product_id: slipProduct.id, status: 'Siparişte' }
+    });
+    await orderService.payFastSale(10, 'Nakit', branch.id, cashier.id, [{ id: fastLine.id, qty: 1 }]);
+    const paidLine = await OrderItem.findOne({
+        where: { order_id: printFastOrder.id, product_id: slipProduct.id, status: 'Ödendi' }
+    });
+    const fastKitchen = await OrderTicket.findOne({
+        where: { order_item_id: paidLine.id, station_id: kitchenStation.id }
+    });
+    const fastBar = await OrderTicket.findOne({
+        where: { order_item_id: paidLine.id, station_id: barStation.id }
+    });
+    const fastJobs = await PrintJob.findAll({ where: { order_ticket_id: fastKitchen.id } });
+    assert(
+        fastJobs.length === 1 && fastJobs[0].quantity === 1 && fastJobs[0].place === 'Hızlı satış',
+        'ödemede ödenen adet girmeli'
+    );
+    assert(await PrintJob.count({ where: { order_ticket_id: fastBar.id } }) === 0, 'ödemede yazıcısız istasyon kuyruk açmamalı');
+
+    await orderService.cancelOrderItem(slipItem.id, branch.id);
+    assert(
+        await PrintJob.count({ where: { order_ticket_id: slipTickets.map(ticket => ticket.id) } }) === 0,
+        'iptal bekleyen işi silmeli'
+    );
+
+    const quietPrint = { get() { return null; } };
+    const firstClaim = await invoke(printController.claim, { user: printerActor });
+    const secondClaim = await invoke(printController.claim, { user: printerActor });
+    assert(firstClaim.statusCode === 200 && firstClaim.body.jobs.length === 1, 'bekleyen fiş üstlenilmeli');
+    assert(secondClaim.statusCode === 200 && secondClaim.body.jobs.length === 0, 'iki üstlenme aynı işi iki kez vermemeli');
+    await invoke(printController.fail, {
+        user: printerActor,
+        body: { ids: [firstClaim.body.jobs[0].id], error: 'kapali' }
+    });
+    const earlyClaim = await invoke(printController.claim, { user: printerActor });
+    const held = await PrintJob.findByPk(firstClaim.body.jobs[0].id);
+    assert(earlyClaim.body.jobs.length === 0 && held.status === 'Bekliyor' && !held.claimed_at, 'bekleme süresi dolmadan fiş yeniden alınmamalı');
+
+    const missingPrinter = await invoke(orderController.reprintTicket, {
+        user: { id: barCook.id, role: 'Mutfak', branch_id: branch.id, company_id: company.id },
+        params: { itemId: String(fastBar.id) },
+        app: quietPrint
+    });
+    assert(
+        missingPrinter.statusCode === 400 && missingPrinter.body.message === 'İstasyona bağlı yazıcı yok.',
+        'yazıcısız kopya reddedilmeli'
+    );
+    const copy = await invoke(orderController.reprintTicket, {
+        user: kitchenActor,
+        params: { itemId: String(fastKitchen.id) },
+        app: quietPrint
+    });
+    const taken = await invoke(printController.claim, { user: printerActor });
+    assert(copy.statusCode === 200 && copy.body.message === 'Kopya kuyruğa alındı.', 'kopya kuyruğa alınmalı');
+    assert(
+        taken.body.jobs.length === 1 && taken.body.jobs[0].is_copy === true && taken.body.jobs[0].quantity === paidLine.quantity,
+        'kopya güncel adetle yeni iş açmalı'
+    );
+    await invoke(printController.done, { user: printerActor, body: { ids: [taken.body.jobs[0].id] } });
+    const printedCopy = await PrintJob.findByPk(taken.body.jobs[0].id);
+    const afterDone = await invoke(printController.claim, { user: printerActor });
+    assert(printedCopy.status === 'Basıldı' && afterDone.body.jobs.length === 0, 'basılan fiş yeniden alınmamalı');
+
+    console.log('FAZ_PRINT_OK');
 
     const prevNode = process.env.NODE_ENV;
     const prevSeed = process.env.SEED_LOCAL_DUMMY;

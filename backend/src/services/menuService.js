@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Category, Product, ProductOption, ProductOptionGroup, Recipe, Ingredient, BranchStock, OrderItem } = require('../models');
+const { Category, Product, ProductOption, ProductOptionGroup, Recipe, Ingredient, BranchStock, OrderItem, Station, ProductStation } = require('../models');
 
 // Tüm kategorileri ve içindeki aktif ürünleri getirir
 exports.getFullMenu = async (companyId) => {
@@ -10,6 +10,7 @@ exports.getFullMenu = async (companyId) => {
             where: { is_active: true, company_id: companyId },
             required: false,
             include: [
+                { model: Station, as: 'Stations', attributes: ['id', 'name'], through: { attributes: [] } },
                 {
                     model: ProductOptionGroup,
                     required: false,
@@ -116,6 +117,7 @@ exports.deleteProduct = async (id, companyId) => {
         return { deactivated: true };
     }
 
+    await ProductStation.destroy({ where: { product_id: id } });
     await Recipe.destroy({ where: { product_id: id } });
     const groups = await ProductOptionGroup.findAll({ where: { product_id: id } });
     const groupIds = groups.map(group => group.id);
