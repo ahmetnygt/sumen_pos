@@ -24,6 +24,7 @@ const Branches = () => {
     const [movePrompt, setMovePrompt] = useState(null);
     const [renamePrompt, setRenamePrompt] = useState(null);
     const [notice, setNotice] = useState('');
+    const [receipt, setReceipt] = useState({ review_qr_url: '', receipt_footer: '' });
 
     const load = async () => {
         const [branchRes, tableRes, decorRes, salonRes] = await Promise.all([
@@ -47,6 +48,15 @@ const Branches = () => {
         }
         load().catch(() => setError('Şubeler alınamadı.'));
     }, [navigate]);
+
+    useEffect(() => {
+        const branch = branches.find(item => item.id === selectedBranchId) || branches[0];
+        if (!branch) return;
+        setReceipt({
+            review_qr_url: branch.review_qr_url || '',
+            receipt_footer: branch.receipt_footer || ''
+        });
+    }, [branches, selectedBranchId]);
 
     useEffect(() => {
         setDrafts(prev => {
@@ -80,6 +90,20 @@ const Branches = () => {
             await load();
         } catch (err) {
             setError(err.response?.data?.message || 'Şube eklenemedi.');
+        }
+    };
+
+    const saveReceipt = async (branchId) => {
+        setError('');
+        try {
+            await api.put(`/branches/${branchId}`, {
+                review_qr_url: receipt.review_qr_url,
+                receipt_footer: receipt.receipt_footer
+            });
+            await load();
+            setNotice('Fiş kaydedildi');
+        } catch (err) {
+            setError(err.response?.data?.message || 'Fiş kaydedilemedi.');
         }
     };
 
@@ -348,6 +372,19 @@ const Branches = () => {
                                     )}
                                 </div>
                             </div>
+                            <form className="branches-form receipt-form" onSubmit={(event) => { event.preventDefault(); saveReceipt(branch.id); }}>
+                                <input
+                                    placeholder="Yorum QR linki"
+                                    value={receipt.review_qr_url}
+                                    onChange={event => setReceipt(prev => ({ ...prev, review_qr_url: event.target.value }))}
+                                />
+                                <input
+                                    placeholder="Fiş alt notu"
+                                    value={receipt.receipt_footer}
+                                    onChange={event => setReceipt(prev => ({ ...prev, receipt_footer: event.target.value }))}
+                                />
+                                <button type="submit" className="branches-submit">Fişi kaydet</button>
+                            </form>
                             <div className="editor-switch">
                                 <button type="button" className={editorView === 'tables' ? 'active' : ''} onClick={() => setEditorView('tables')}>Masalar</button>
                                 <button type="button" className={editorView === 'plan' ? 'active' : ''} onClick={() => setEditorView('plan')}>Plan</button>

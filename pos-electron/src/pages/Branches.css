@@ -69,6 +69,14 @@
     align-items: center;
 }
 
+.receipt-form {
+    flex-wrap: wrap;
+}
+
+.receipt-form input {
+    flex: 1 1 220px;
+}
+
 .branches-form input {
     background: #1a1a1a;
     color: #fff;

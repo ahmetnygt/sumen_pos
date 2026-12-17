@@ -6,6 +6,8 @@ import api from './services/api';
 import { applyBrand, readBrand, refreshBrand } from './utils/brand';
 import { PwaBanners } from './components/ReadyNotice';
 import { showReadyNotice } from './utils/readyBus';
+import { markSocket } from './utils/connectionBus';
+import { flushQueue } from './utils/offlineQueue';
 
 // Sayfalarımızı içe aktarıyoruz (Bunları pos-electron'dan kopyalayıp pages klasörüne atacaksın)
 import Login from './pages/Login';
@@ -44,6 +46,7 @@ function SocketBridge() {
       socketRef.current?.disconnect();
       socketRef.current = null;
       tokenRef.current = null;
+      markSocket('idle');
       return;
     }
     if (socketRef.current && tokenRef.current === token) return;
@@ -53,6 +56,12 @@ function SocketBridge() {
     const backendUrl = api.defaults.baseURL.replace(/\/api\/?$/, '');
     const socket = io(backendUrl, { auth: { token } });
     socketRef.current = socket;
+    socket.on('connect', () => {
+      markSocket('up');
+      flushQueue(api);
+    });
+    socket.on('disconnect', () => markSocket('down'));
+    socket.on('connect_error', () => markSocket('down'));
 
     socket.on('orderReadyToServe', showReadyNotice);
   }, [location.pathname]);

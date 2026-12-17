@@ -15,6 +15,8 @@ import Reports from './pages/Reports';
 import SuperAdmin from './pages/SuperAdmin';
 import Branches from './pages/Branches';
 import Shift from './pages/Shift';
+import PrinterSettings from './pages/PrinterSettings';
+import ConnectionBar from './components/ConnectionBar';
 
 function CashierGate() {
   useEffect(() => {
@@ -60,6 +62,9 @@ function CashierGate() {
   }, [location.pathname, navigate]);
 
   return (
+      <>
+      <ConnectionBar />
+      <div className="connection-shell">
       <Routes>
         <Route path="/" element={<Login />} />
 
@@ -75,7 +80,10 @@ function CashierGate() {
         <Route path="/super-admin" element={<SuperAdmin />} />
         <Route path="/branches" element={<Branches />} />
         <Route path="/shift" element={<Shift />} />
+        <Route path="/printer" element={<PrinterSettings />} />
       </Routes>
+      </div>
+      </>
   );
 }
 

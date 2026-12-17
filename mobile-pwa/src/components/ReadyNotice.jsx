@@ -3,6 +3,9 @@ import { useLocation } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { subscribePush } from '../utils/push';
 import { bindReadyNotice } from '../utils/readyBus';
+import { subscribeConnection } from '../utils/connectionBus';
+import { flushQueue, subscribeQueue } from '../utils/offlineQueue';
+import api from '../services/api';
 import './ReadyNotice.css';
 
 const seen = new Map();
@@ -66,6 +69,9 @@ export function PwaBanners() {
   const [hint, setHint] = useState('');
   const [busy, setBusy] = useState(false);
   const loggedIn = Boolean(localStorage.getItem('token'));
+  const [link, setLink] = useState({ offline: typeof navigator !== 'undefined' && !navigator.onLine, socketDown: false });
+  const [queued, setQueued] = useState(0);
+  const [sending, setSending] = useState(false);
   const showInstall = isIos() && !isStandalone() && !installHidden;
   const showNotify = loggedIn && isWaiterRoute(location.pathname) && permission !== 'granted' && permission !== 'unsupported';
   const stackRef = useCallback((node) => {
@@ -81,6 +87,17 @@ export function PwaBanners() {
       observer.disconnect();
       document.documentElement.style.removeProperty('--pwa-banner-offset');
     };
+  }, []);
+
+  useEffect(() => subscribeConnection(setLink), []);
+  useEffect(() => subscribeQueue(setQueued), []);
+  useEffect(() => {
+    const onOnline = () => {
+      if (localStorage.getItem('token')) flushQueue(api);
+    };
+    window.addEventListener('online', onOnline);
+    if (navigator.onLine && localStorage.getItem('token')) flushQueue(api);
+    return () => window.removeEventListener('online', onOnline);
   }, []);
 
   useEffect(() => {
@@ -118,10 +135,35 @@ export function PwaBanners() {
     }
   };
 
-  if (!showInstall && !showNotify) return null;
+  const showLink = link.offline || link.socketDown || queued > 0;
+  const retry = async () => {
+    setSending(true);
+    try { await flushQueue(api); } finally { setSending(false); }
+  };
+
+  if (!showInstall && !showNotify && !showLink) return null;
 
   return (
     <div className="pwa-banner-stack" ref={stackRef}>
+      {showLink && (
+        <section className="pwa-banner">
+          <span className="pwa-banner-label">{link.offline ? 'Çevrimdışı' : link.socketDown ? 'Bağlantı koptu' : 'Bekleyen sipariş'}</span>
+          <p>
+            {link.offline
+              ? 'İnternet yok. Yeni siparişler sıraya alınır.'
+              : link.socketDown
+                ? 'Sunucu bağlantısı koptu.'
+                : `${queued} sipariş gönderilmeyi bekliyor.`}
+          </p>
+          {queued > 0 && (
+            <div className="pwa-banner-actions">
+              <button type="button" className="pwa-banner-primary" onClick={retry} disabled={sending}>
+                {sending ? 'Gönderiliyor…' : `Tekrar Gönder (${queued})`}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {showInstall && (
         <section className="pwa-banner">
           <span className="pwa-banner-label">Ana ekrana ekle</span>

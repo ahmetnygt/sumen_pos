@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
 import api from '../services/api';
 import './LiveDashboard.css';
+import { watchSocket } from '../utils/connectionBus';
 
 const LiveDashboard = ({ view = 'flow', onView, children }) => {
   const [time, setTime] = useState(new Date());
@@ -26,9 +27,13 @@ const LiveDashboard = ({ view = 'flow', onView, children }) => {
   useEffect(() => {
     const token = localStorage.getItem('token');
     const socket = io(api.defaults.baseURL.replace(/\/api\/?$/, ''), { auth: { token } });
+    const stopWatch = watchSocket(socket);
     fetchLogs();
     socket.on('updateDashboard', fetchLogs);
-    return () => socket.disconnect();
+    return () => {
+      stopWatch();
+      socket.disconnect();
+    };
   }, []);
 
   const getLogStyle = (status) => {

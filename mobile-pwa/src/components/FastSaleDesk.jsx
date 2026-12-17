@@ -116,7 +116,7 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                 });
                 return;
             }
-            setNotice({ text: error.response?.data?.message || 'Ürün eklenemedi.' });
+            setNotice({ text: error.code === 'OFFLINE_QUEUED' || error.code === 'OFFLINE_QUEUE_FULL' ? error.message : (error.response?.data?.message || 'Ürün eklenemedi.') });
         } finally {
             busy.current = false;
         }

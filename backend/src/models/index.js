@@ -26,6 +26,7 @@ const StockMovement = require('./StockMovement');
 const GoodsReceipt = require('./GoodsReceipt');
 const GoodsReceiptLine = require('./GoodsReceiptLine');
 const PushSubscription = require('./PushSubscription');
+const ClientRequest = require('./ClientRequest');
 
 // ---------------- İLİŞKİLER (RELATIONS) ----------------
 
@@ -196,5 +197,6 @@ module.exports = {
     StockMovement,
     GoodsReceipt,
     GoodsReceiptLine,
-    PushSubscription
+    PushSubscription,
+    ClientRequest
 };

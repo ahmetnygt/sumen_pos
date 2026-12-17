@@ -1,6 +1,22 @@
-const { Branch, Order, User } = require('../models');
+const { Branch, Order, User, Company } = require('../models');
 
 const PIN = /^\d{4}$/;
+
+function cleanReceiptUrl(value) {
+    if (value === undefined) return undefined;
+    const text = String(value || '').trim();
+    if (!text) return null;
+    if (text.length > 500 || !/^https?:\/\/\S+$/i.test(text)) return false;
+    return text;
+}
+
+function cleanReceiptFooter(value) {
+    if (value === undefined) return undefined;
+    const text = String(value || '').replace(/\r\n/g, '\n').trim();
+    if (!text) return null;
+    if (text.length > 240 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) return false;
+    return text;
+}
 
 exports.listBranches = async (req, res) => {
     try {
@@ -50,14 +66,45 @@ exports.updateBranch = async (req, res) => {
             if (exists) return res.status(400).json({ message: 'Bu şube kodu firmada kullanılıyor.' });
         }
 
-        await branch.update({
+        const patch = {
             name: name ?? branch.name,
             code: code ? String(code) : branch.code,
             is_active: typeof is_active === 'boolean' ? is_active : branch.is_active
-        });
+        };
+        if (req.body.review_qr_url !== undefined) {
+            const url = cleanReceiptUrl(req.body.review_qr_url);
+            if (url === false) return res.status(400).json({ message: 'Yorum linki http veya https olmalıdır.' });
+            patch.review_qr_url = url;
+        }
+        if (req.body.receipt_footer !== undefined) {
+            const footer = cleanReceiptFooter(req.body.receipt_footer);
+            if (footer === false) return res.status(400).json({ message: 'Fiş alt notu 240 karakteri aşamaz.' });
+            patch.receipt_footer = footer;
+        }
+
+        await branch.update(patch);
         res.status(200).json(branch);
     } catch (error) {
         res.status(400).json({ message: 'Şube güncellenemedi.' });
+    }
+};
+
+exports.receiptSettings = async (req, res) => {
+    try {
+        const branch = await Branch.findOne({
+            where: { id: req.user.branch_id, company_id: req.user.company_id },
+            include: [{ model: Company, attributes: ['name'] }]
+        });
+        if (!branch) return res.status(404).json({ message: 'Şube bulunamadı.' });
+        res.status(200).json({
+            company_name: branch.Company?.name || null,
+            branch_name: branch.name,
+            review_qr_url: branch.review_qr_url || null,
+            receipt_footer: branch.receipt_footer || null
+        });
+    } catch (error) {
+        console.error('Fiş ayarları alınamadı:', error);
+        res.status(500).json({ message: 'Fiş ayarları alınamadı.' });
     }
 };
 

@@ -24,7 +24,9 @@ const publicUser = (user, company, branch) => ({
     company_id: company?.id || user.company_id || null,
     branch_id: branch?.id || null,
     company_name: company?.name || null,
-    branch_name: branch?.name || null
+    branch_name: branch?.name || null,
+    review_qr_url: branch?.review_qr_url || null,
+    receipt_footer: branch?.receipt_footer || null
 });
 
 exports.login = async (req, res) => {
@@ -70,7 +72,7 @@ exports.login = async (req, res) => {
 
         const branches = await Branch.findAll({
             where: { company_id: company.id, is_active: true },
-            attributes: ['id', 'name', 'code'],
+            attributes: ['id', 'name', 'code', 'review_qr_url', 'receipt_footer'],
             order: [['id', 'ASC']]
         });
 

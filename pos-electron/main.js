@@ -49,12 +49,6 @@ app.whenReady().then(() => {
 
     // 1. Uygulama açıldığında GitHub'ı kontrol et
     autoUpdater.checkForUpdatesAndNotify();
-
-    app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-            createWindow();
-        }
-    });
 });
 
 // 2. Yeni Sürüm İndirildiğinde Kasiyere Sor
@@ -87,99 +81,184 @@ ipcMain.on('app-quit', () => {
     app.quit();
 });
 
-ipcMain.handle('print-receipt', async (event, orderData) => {
+const DEFAULT_PRINTER = { type: 'usb', host: '', port: 9100, enabled: true };
+
+function printerConfigPath() {
+    return path.join(app.getPath('userData'), 'printer-config.json');
+}
+
+function parsePrinterConfig(raw) {
+    const type = raw?.type === 'network' ? 'network' : 'usb';
+    let port = 9100;
+    if (raw?.port != null && raw.port !== '') {
+        port = Number(raw.port);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            return { error: 'Port 1 ile 65535 arasında olmalıdır.' };
+        }
+    }
+    const host = String(raw?.host || '').trim();
+    if (type === 'network' && !host) return { error: 'Ağ yazıcısı için adres gerekli.' };
+    return {
+        config: {
+            type,
+            host,
+            port,
+            enabled: raw?.enabled !== false
+        }
+    };
+}
+
+function readPrinterConfig() {
+    try {
+        const parsed = parsePrinterConfig(JSON.parse(fs.readFileSync(printerConfigPath(), 'utf8')));
+        return parsed.config || { ...DEFAULT_PRINTER };
+    } catch (error) {
+        return { ...DEFAULT_PRINTER };
+    }
+}
+
+function trToEng(text) {
+    if (!text) return '';
+    return String(text).replace(/Ğ/g, 'G').replace(/ğ/g, 'g')
+        .replace(/Ü/g, 'U').replace(/ü/g, 'u')
+        .replace(/Ş/g, 'S').replace(/ş/g, 's')
+        .replace(/İ/g, 'I').replace(/ı/g, 'i')
+        .replace(/Ö/g, 'O').replace(/ö/g, 'o')
+        .replace(/Ç/g, 'C').replace(/ç/g, 'c');
+}
+
+function openDevice(device, timeoutMs) {
     return new Promise((resolve) => {
+        let settled = false;
+        const timer = timeoutMs ? setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { device.close(); } catch (error) { /* zaman aşımında soketi bırak */ }
+            resolve(new Error('Yazıcı zaman aşımı'));
+        }, timeoutMs) : null;
         try {
-            const device = new escpos.USB();
-            const printer = new escpos.Printer(device, { encoding: "windows-1254" });
-            const logoPath = path.join(__dirname, 'logo.png');
-
-            const trToEng = (text) => {
-                if (!text) return '';
-                return text.replace(/Ğ/g, 'G').replace(/ğ/g, 'g')
-                           .replace(/Ü/g, 'U').replace(/ü/g, 'u')
-                           .replace(/Ş/g, 'S').replace(/ş/g, 's')
-                           .replace(/İ/g, 'I').replace(/ı/g, 'i')
-                           .replace(/Ö/g, 'O').replace(/ö/g, 'o')
-                           .replace(/Ç/g, 'C').replace(/ç/g, 'c');
-            };
-
-            const printBody = (image) => {
-                device.open(function (error) {
-                    if (error) {
-                        console.error("Yazıcıya bağlanılamadı:", error);
-                        return resolve({ success: false, message: error.message });
-                    }
-
-                    if (image) {
-                        printer.align('ct').raster(image).text('');
-                    }
-
-                    printer
-                        .font('b')
-                        .size(1, 1)
-                        .style('normal')
-                        .align('ct')
-                        .text('--------------------------------')
-                        .align('lt');
-
-                    (orderData.items || []).forEach(item => {
-                        printer.text(trToEng(`${item.quantity}x ${item.name}`));
-                        if (item.options) printer.text(trToEng(`    + ${item.options}`));
-                        const lineTotal = item.lineTotal != null ? item.lineTotal : item.price;
-                        printer.align('rt').text(`${lineTotal} TL`).align('lt');
-                    });
-
-                    printer
-                        .align('ct')
-                        .text('--------------------------------')
-                        .align('rt')
-                        .text(trToEng(`ARA TOPLAM: ${orderData.subTotal} TL`));
-
-                    const indirim = parseFloat(orderData.discount);
-                    if (indirim > 0) {
-                        printer.text(trToEng(`INDIRIM: - ${indirim.toFixed(2)} TL`));
-                    }
-
-                    printer
-                        .text('')
-                        .style('b')
-                        .size(2, 2)
-                        .text(trToEng(`TOPLAM: ${orderData.total} TL`))
-                        .text('')
-                        .size(1, 1)
-                        .style('normal')
-                        .align('ct')
-                        .text(trToEng('Bizi tercih ettiğiniz için'))
-                        .text(trToEng('teşekkürler!'))
-                        .text('')
-                        .text(trToEng('Bize puan verin:'))
-                        .qrimage('https://g.page/r/CRV3iTOcFFHfEBM/review', function () {
-                            this.text('');
-                            this.text('');
-                            this.cut();
-                            this.beep(1, 2);
-                            this.close();
-                            resolve({ success: true, message: "Fiş yazdırıldı" });
-                        });
-                });
-            };
-
-            if (!fs.existsSync(logoPath)) {
-                printBody(null);
-                return;
-            }
-
-            escpos.Image.load(logoPath, function (image) {
-                if (!image) {
-                    printBody(null);
-                    return;
-                }
-                printBody(image);
+            device.open((error) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                resolve(error || null);
             });
-        } catch (err) {
-            console.error('Yazdırma motoru patladı:', err);
-            resolve({ success: false, message: err.message });
+        } catch (error) {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(error);
         }
     });
+}
+
+function finishJob(printer, resolve) {
+    printer.text('');
+    printer.text('');
+    printer.cut();
+    printer.beep(1, 2);
+    printer.close();
+    resolve({ success: true, message: 'Fiş yazdırıldı' });
+}
+
+function writeReceipt(printer, orderData, image, resolve) {
+    const company = trToEng(orderData.companyName || '');
+    const branch = trToEng(orderData.branchName || '');
+    if (image) printer.align('ct').raster(image).text('');
+    if (!image || company || branch) {
+        printer.align('ct').style('b').size(1, 1);
+        if (company) printer.text(company);
+        if (branch && branch !== company) printer.text(branch);
+        printer.style('normal');
+    }
+
+    printer.font('b').size(1, 1).style('normal').align('ct').text('--------------------------------').align('lt');
+
+    (orderData.items || []).forEach(item => {
+        printer.text(trToEng(`${item.quantity}x ${item.name}`));
+        if (item.options) printer.text(trToEng(`    + ${item.options}`));
+        const lineTotal = item.lineTotal != null ? item.lineTotal : item.price;
+        printer.align('rt').text(`${lineTotal} TL`).align('lt');
+    });
+
+    printer.align('ct').text('--------------------------------').align('rt').text(trToEng(`ARA TOPLAM: ${orderData.subTotal} TL`));
+    const indirim = parseFloat(orderData.discount);
+    if (indirim > 0) printer.text(trToEng(`INDIRIM: - ${indirim.toFixed(2)} TL`));
+    printer.text('').style('b').size(2, 2).text(trToEng(`TOPLAM: ${orderData.total} TL`)).text('').size(1, 1).style('normal').align('ct');
+    if (orderData.paymentMethod) printer.text(trToEng(String(orderData.paymentMethod)));
+    printer.text(trToEng('Bizi tercih ettiğiniz için')).text(trToEng('teşekkürler!'));
+
+    const footer = trToEng(orderData.receiptFooter || '');
+    if (footer) {
+        printer.text('');
+        footer.split('\n').forEach(line => printer.text(line));
+    }
+
+    const qr = String(orderData.reviewQrUrl || '').trim();
+    if (!qr) {
+        finishJob(printer, resolve);
+        return;
+    }
+    printer.text('').text(trToEng('Bize puan verin:')).qrimage(qr, function () {
+        finishJob(this, resolve);
+    });
+}
+
+async function printEscpos(orderData) {
+    const config = readPrinterConfig();
+    if (!config.enabled) return { success: false, message: 'Yazıcı kapalı.' };
+    if (config.type === 'network' && !config.host) return { success: false, message: 'Ağ yazıcısı adresi yok.' };
+
+    let device;
+    try {
+        device = config.type === 'network'
+            ? new escpos.Network(config.host, config.port || 9100)
+            : new escpos.USB();
+    } catch (error) {
+        return { success: false, message: error.message };
+    }
+
+    const printer = new escpos.Printer(device, { encoding: 'windows-1254' });
+    const openError = await openDevice(device, config.type === 'network' ? 8000 : 0);
+    if (openError) {
+        try { device.close(); } catch (error) { /* açık kalmış soketi bırak */ }
+        return { success: false, message: openError.message || 'Yazıcıya bağlanılamadı' };
+    }
+
+    const logoPath = path.join(__dirname, 'logo.png');
+    const image = await new Promise((resolve) => {
+        if (!fs.existsSync(logoPath)) return resolve(null);
+        escpos.Image.load(logoPath, (loaded) => resolve(loaded || null));
+    });
+
+    return new Promise((resolve) => {
+        try {
+            writeReceipt(printer, orderData || {}, image, resolve);
+        } catch (error) {
+            resolve({ success: false, message: error.message });
+        }
+    });
+}
+
+ipcMain.handle('get-printer-config', () => readPrinterConfig());
+
+ipcMain.handle('save-printer-config', (event, raw) => {
+    const parsed = parsePrinterConfig(raw || {});
+    if (parsed.error) return { success: false, message: parsed.error };
+    fs.mkdirSync(path.dirname(printerConfigPath()), { recursive: true });
+    fs.writeFileSync(printerConfigPath(), JSON.stringify(parsed.config, null, 2));
+    return { success: true, config: parsed.config };
 });
+
+ipcMain.handle('test-print', () => printEscpos({
+    companyName: 'SUMEN POS',
+    branchName: 'TEST FISI',
+    items: [{ name: 'Test', quantity: 1, lineTotal: '1.00' }],
+    subTotal: '1.00',
+    discount: '0.00',
+    total: '1.00',
+    paymentMethod: 'Test',
+    receiptFooter: 'Yazici baglantisi tamam'
+}));
+
+ipcMain.handle('print-receipt', (event, orderData) => printEscpos(orderData));

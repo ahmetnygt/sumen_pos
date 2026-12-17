@@ -3,6 +3,7 @@ import api from '../services/api';
 import { MenuGlyph, ProductMark } from './menuIcons';
 import StockWarn, { shortagesFor, stockShortages } from './StockWarn';
 import { useNumpadKeys } from '../utils/numpadKeys';
+import { sendReceipt } from '../utils/receiptPayload';
 import './FastSaleDesk.css';
 import '../pages/Order.css';
 
@@ -87,6 +88,31 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
 
     const items = order?.OrderItems || [];
     const { total, discount, paid, remaining } = totalsOf(order);
+
+    const ticketFrom = (source, paymentMethod) => {
+        const rows = source?.OrderItems || [];
+        const sums = totalsOf(source);
+        return {
+            subTotal: sums.total.toFixed(2),
+            discount: sums.discount.toFixed(2),
+            total: sums.remaining.toFixed(2),
+            paymentMethod: paymentMethod || '',
+            items: rows.map(item => ({
+                name: item.Product?.name || 'Ürün',
+                quantity: item.quantity || 1,
+                lineTotal: (Number(item.price || 0) * (item.quantity || 1)).toFixed(2),
+                options: parseOptions(item.selected_options).map(opt => opt.name).filter(Boolean).join(', ') || null
+            }))
+        };
+    };
+
+    const printTicket = async (ticket) => {
+        if (!ticket?.items?.length) {
+            window.alert('Yazdırılacak kalem yok.');
+            return;
+        }
+        await sendReceipt(ticket);
+    };
     const category = menu.find(row => row.id === categoryId);
     const products = category?.Products || [];
 
@@ -166,9 +192,9 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         ));
     };
 
-    const finishPaid = (result) => {
+    const finishPaid = (result, receipt) => {
         setOrder(result.order?.id ? result.order : emptyTicket());
-        if (result.isFullyPaid) setNotice({ text: 'Tahsilat alındı.', paid: true });
+        if (result.isFullyPaid) setNotice({ text: 'Tahsilat alındı.', paid: true, receipt: receipt || null });
     };
 
     const decrease = async (itemId) => {
@@ -320,6 +346,7 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
         const paidItems = Object.entries(selectedQuantities)
             .filter(([, qty]) => qty > 0)
             .map(([id, qty]) => ({ id: parseInt(id, 10), qty }));
+        const receipt = ticketFrom(order, method);
         try {
             const res = await api.post('/orders/fast-sale/pay', {
                 pay_amount: Math.round(amount * 100) / 100,
@@ -330,7 +357,7 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                 closePay(() => {
                     setOrder(emptyTicket());
                     setSelectedQuantities({});
-                    onPaid?.();
+                    setNotice({ paid: true, receipt, text: 'Tahsilat alındı.' });
                 });
                 return;
             }
@@ -426,9 +453,12 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                     {discount > 0 && <div><span>İskonto</span><b>{money(discount)}</b></div>}
                     {paid > 0 && <div><span>Ödenen</span><b>{money(paid)}</b></div>}
                     <div className="fast-due"><span>Kalan</span><b>{money(remaining)}</b></div>
-                    {order.id && items.some(row => row.status !== 'Ödendi') && (
-                        <button type="button" className="checkout-btn fast-pay-btn" onClick={openCheckout}>💳 ÖDEME AL</button>
-                    )}
+                    <div className="fast-actions">
+                        <button type="button" className="print-btn" onClick={() => printTicket(ticketFrom(order))}>YAZDIR</button>
+                        {order.id && items.some(row => row.status !== 'Ödendi') && (
+                            <button type="button" className="checkout-btn" onClick={openCheckout}>ÖDEME AL</button>
+                        )}
+                    </div>
                 </footer>
             </aside>
 
@@ -588,6 +618,7 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                                         }}
                                         onFocus={() => setActiveInput('payAmount')}
                                     />
+                                    <button type="button" className="print-btn" style={{ width: '100%', marginBottom: 10 }} onClick={() => printTicket(ticketFrom(order))}>FİŞ YAZDIR</button>
                                     <div className="payment-methods">
                                         <button type="button" className="card-btn" onClick={() => handlePayment('Kredi Kartı')}>💳 KART</button>
                                         <button type="button" className="cash-btn" onClick={() => handlePayment('Nakit')}>💵 NAKİT</button>
@@ -615,6 +646,9 @@ export default function FastSaleDesk({ page = false, stacked = false, onClose, o
                     <div className="fast-modal-card fast-notice">
                         <h3>{notice.paid ? 'Tahsilat alındı' : 'Hızlı satış'}</h3>
                         {!notice.paid && <p>{notice.text}</p>}
+                        {notice.receipt && (
+                            <button type="button" onClick={() => printTicket(notice.receipt)}>Fiş yazdır</button>
+                        )}
                         <button type="button" onClick={closeNotice}>Tamam</button>
                     </div>
                 </div>

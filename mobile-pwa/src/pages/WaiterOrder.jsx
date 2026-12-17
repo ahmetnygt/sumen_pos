@@ -272,6 +272,10 @@ const WaiterOrder = () => {
                 setStockWarn({ rows: shortages, sale: () => addFastItem(product, selectedOptions, true) });
                 return;
             }
+            if (error.code === 'OFFLINE_QUEUED' || error.code === 'OFFLINE_QUEUE_FULL') {
+                alert(error.message);
+                return;
+            }
             alert(error.response?.data?.message || 'Ürün eklenemedi.');
         } finally {
             busy.current = false;
@@ -516,6 +520,15 @@ const WaiterOrder = () => {
             const shortages = stockShortages(error);
             if (shortages) {
                 setStockWarn({ rows: shortages, sale: () => handleSendPendingOrders(true) });
+                return;
+            }
+            if (error.code === 'OFFLINE_QUEUED') {
+                setPendingItems([]);
+                alert(error.message);
+                return;
+            }
+            if (error.code === 'OFFLINE_QUEUE_FULL') {
+                alert(error.message);
                 return;
             }
             alert('Siparişler gönderilemedi! Hata: ' + (error.response?.data?.message || error.message));

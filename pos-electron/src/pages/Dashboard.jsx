@@ -12,6 +12,7 @@ import TableMerge from '../components/TableMerge';
 import FastSaleDesk from '../components/FastSaleDesk';
 import BrandMark from '../components/BrandMark';
 import { readBrand } from '../utils/brand';
+import { watchSocket } from '../utils/connectionBus';
 import './Dashboard.css';
 
 const Dashboard = () => {
@@ -75,8 +76,12 @@ const Dashboard = () => {
         const token = localStorage.getItem('token');
         if (!token) return undefined;
         const socket = io(api.defaults.baseURL.replace(/\/api\/?$/, ''), { auth: { token } });
+        const stopWatch = watchSocket(socket);
         socket.on('updateTables', fetchData);
-        return () => socket.disconnect();
+        return () => {
+            stopWatch();
+            socket.disconnect();
+        };
     }, []);
 
     const fetchData = async () => {
@@ -200,6 +205,7 @@ const Dashboard = () => {
                             {user.company_name}{user.branch_name ? ` · ${user.branch_name}` : ''}
                         </span>
                     )}
+                    <button onClick={() => navigate('/printer')} className="admin-btn">YAZICI</button>
                     {user?.role === 'Admin' && <button onClick={() => navigate('/admin')} className="admin-btn">MENÜ</button>}
                     <button onClick={handleLogout} className="logout-btn">Çıkış</button>
                 </div>

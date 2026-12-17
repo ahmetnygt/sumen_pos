@@ -1,5 +1,5 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const router = express.Router();
 const authController = require('../controllers/authController');
 const { verifyToken, authorizeRoles } = require('../middlewares/authMiddleware');
@@ -9,6 +9,11 @@ const loginLimiter = rateLimit({
     max: 20,
     standardHeaders: true,
     legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => {
+        const code = String(req.body?.company_code || '').trim().slice(0, 8);
+        return `${ipKeyGenerator(req.ip)}:${code || 'none'}`;
+    },
     message: { message: 'Çok fazla giriş denemesi. Bir süre sonra tekrar deneyin.' }
 });
 

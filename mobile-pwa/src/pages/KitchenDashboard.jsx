@@ -135,7 +135,7 @@ const KitchenDashboard = () => {
 
     useEffect(() => {
         fetchData();
-        const backendUrl = api.defaults.baseURL.replace('/api', '');
+        const backendUrl = api.defaults.baseURL.replace(/\/api\/?$/, '');
         const socket = io(backendUrl, { auth: { token: localStorage.getItem('token') } });
         socket.on('updateKitchen', fetchData);
         return () => socket.disconnect();

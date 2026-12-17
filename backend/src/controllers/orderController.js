@@ -4,6 +4,7 @@ const { SystemLog, Table } = require('../models');
 const { emitBranch } = require('../utils/realtime');
 const { notifyItemOwners } = require('../utils/readyNotice');
 const { rememberCancels, listCancels } = require('../utils/kitchenNotices');
+const { beginIdempotent, finishIdempotent, abortIdempotent, replayIdempotent } = require('../services/idempotency');
 
 // GÜVENLİK DUVARI: Token'dan isim gelmezse sistemi patlatmasın diye güvenli isim çekici
 const getPersonnelName = (user) => {
@@ -29,6 +30,21 @@ const sendOrderError = (res, error) => {
     }
     return res.status(400).json({ message: error.message });
 };
+
+async function runIdempotent(req, res, work) {
+    const gate = await beginIdempotent(req);
+    if (gate.invalid) return res.status(400).json({ message: 'Geçersiz istek anahtarı.' });
+    if (gate.replay) return replayIdempotent(res, gate.replay);
+    if (gate.busy) return res.status(409).json({ code: 'IDEMPOTENT_PENDING', message: 'Bu sipariş hâlâ işleniyor.' });
+    try {
+        const payload = await work();
+        await finishIdempotent(gate.row, 200, payload);
+        return res.status(200).json(payload);
+    } catch (error) {
+        await abortIdempotent(gate.row);
+        return sendOrderError(res, error);
+    }
+}
 
 exports.addItem = async (req, res) => {
     try {
@@ -64,7 +80,7 @@ exports.addItem = async (req, res) => {
 };
 
 exports.addItems = async (req, res) => {
-    try {
+    return runIdempotent(req, res, async () => {
         const { items, confirmShortage } = req.body;
         const result = await orderService.addItemsToOrder(
             req.params.tableId,
@@ -87,8 +103,8 @@ exports.addItems = async (req, res) => {
         emitBranch(req, 'updateTables');
         emitBranch(req, 'updateDashboard');
         emitBranch(req, 'updateKitchen');
-        res.status(200).json(result);
-    } catch (error) { sendOrderError(res, error); }
+        return result;
+    });
 };
 
 exports.cancelItems = async (req, res) => {
@@ -389,7 +405,7 @@ exports.getFastSale = async (req, res) => {
 };
 
 exports.addFastItems = async (req, res) => {
-    try {
+    return runIdempotent(req, res, async () => {
         const { items, confirmShortage } = req.body;
         const order = await orderService.addFastItems(
             req.user.id,
@@ -406,8 +422,8 @@ exports.addFastItems = async (req, res) => {
             status: 'Siparişte'
         });
         emitBranch(req, 'updateDashboard');
-        res.status(200).json({ order });
-    } catch (error) { sendOrderError(res, error); }
+        return { order };
+    });
 };
 
 exports.discountFastSale = async (req, res) => {

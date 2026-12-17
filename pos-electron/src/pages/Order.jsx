@@ -6,6 +6,7 @@ import { MenuGlyph, ProductMark } from '../components/menuIcons';
 import StockWarn, { shortagesFor, stockShortages } from '../components/StockWarn';
 import FastSaleDesk from '../components/FastSaleDesk';
 import { useNumpadKeys } from '../utils/numpadKeys';
+import { sendReceipt } from '../utils/receiptPayload';
 
 function shortageText(rows) {
   return (rows || []).map(row => row.name).filter(Boolean).join(', ');
@@ -590,35 +591,19 @@ const Order = () => {
 
   const handlePrintReceipt = async () => {
     if (!order) return;
-
-    // Fişe basılacak veriyi o anki siparişten (dinamik olarak) toparla
-    const receiptData = {
+    await sendReceipt({
       subTotal: totalAmount.toFixed(2),
       discount: discountAmount.toFixed(2),
       total: remaining.toFixed(2),
       items: Object.values(groupedOrderItems).map(item => ({
-        name: item.Product?.name || item.name, // BÜYÜ BURADA: İsim sorunu çözüldü
+        name: item.Product?.name || item.name,
         quantity: item.totalQty,
         lineTotal: item.sumPrice.toFixed(2),
-        // Varsa ekstraları (Örn: "Duble, Enerji") aralarına virgül koyarak yazıcıya yolla
         options: item.selected_options && item.selected_options.length > 0
           ? item.selected_options.map(o => o.name).join(', ')
           : null
       }))
-    };
-
-    // Electron köprüsünden yazıcıya gönder
-    if (window.electronAPI) {
-      const response = await window.electronAPI.printReceipt(receiptData);
-      if (response.success) {
-        console.log("Fiş makineden çıktı usta!");
-      } else {
-        alert("Yazıcı Hatası: " + response.message);
-      }
-    } else {
-      console.warn("Burası tarayıcı ortamı, yazıcı sadece Electron (Kasa) .exe dosyasından çalışır.");
-      alert("Yazdırma işlemi sadece kasanın ana bilgisayarında çalışır!");
-    }
+    });
   };
 
   const getActiveProducts = () => {

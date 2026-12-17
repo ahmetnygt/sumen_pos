@@ -24,6 +24,9 @@ const tableController = require('../src/controllers/tableController');
 const stockCountController = require('../src/controllers/stockCountController');
 const goodsReceiptController = require('../src/controllers/goodsReceiptController');
 const inventoryService = require('../src/services/inventoryService');
+const orderController = require('../src/controllers/orderController');
+const { shouldSeedLocalDummy, seedLocalDummy } = require('../src/seed/localDummy');
+const { isAllowedOrigin } = require('../src/utils/corsOrigins');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -565,6 +568,118 @@ async function main() {
     assert(cleared.statusCode === 200 && cleared.body.lines.length === 0, 'kayıt satırları baştan yazmalı');
 
     console.log('FAZ6_OK');
+
+    const prevNode = process.env.NODE_ENV;
+    const prevSeed = process.env.SEED_LOCAL_DUMMY;
+    const prevCors = process.env.CORS_ORIGINS;
+    const quiet = { get() { return null; } };
+    try {
+        delete process.env.SEED_LOCAL_DUMMY;
+        process.env.NODE_ENV = 'production';
+        assert(shouldSeedLocalDummy('sqlite') === false, 'production sqlite seed kapalı olmalı');
+        assert(shouldSeedLocalDummy('mysql') === false, 'mysql seed kapalı olmalı');
+        const beforeDublin = await Company.count({ where: { code: '2000' } });
+        await seedLocalDummy();
+        const afterDublin = await Company.count({ where: { code: '2000' } });
+        assert(beforeDublin === 0 && afterDublin === 0, 'production seed firma 2000 yazmamalı');
+
+        process.env.SEED_LOCAL_DUMMY = 'true';
+        assert(shouldSeedLocalDummy('mysql') === true, 'SEED_LOCAL_DUMMY seed açmalı');
+        process.env.SEED_LOCAL_DUMMY = 'false';
+        process.env.NODE_ENV = 'development';
+        assert(shouldSeedLocalDummy('sqlite') === false, 'SEED_LOCAL_DUMMY=false seed kapatmalı');
+
+        process.env.NODE_ENV = 'production';
+        process.env.CORS_ORIGINS = 'https://sumenadisyon.com.tr';
+        assert(isAllowedOrigin(undefined) === true, 'originsuz istek kabul edilmeli');
+        assert(isAllowedOrigin('null') === true, 'null origin kabul edilmeli');
+        assert(isAllowedOrigin('file://') === true, 'file origin kabul edilmeli');
+        assert(isAllowedOrigin('https://sumenadisyon.com.tr') === true, 'izinli origin kabul edilmeli');
+        assert(isAllowedOrigin('http://localhost:5573') === false, 'production localhost kapalı olmalı');
+        process.env.NODE_ENV = 'development';
+        assert(isAllowedOrigin('http://localhost:5574') === true, 'geliştirme pwa portu açık olmalı');
+        assert(isAllowedOrigin('https://evil.example') === false, 'listede olmayan origin kapalı olmalı');
+
+        const savedReceipt = await invoke(branchController.updateBranch, {
+            user: { company_id: company.id },
+            params: { id: String(branch.id) },
+            body: { review_qr_url: 'https://g.page/r/test/review', receipt_footer: 'Afiyet olsun' }
+        });
+        assert(savedReceipt.statusCode === 200 && savedReceipt.body.review_qr_url === 'https://g.page/r/test/review' && savedReceipt.body.receipt_footer === 'Afiyet olsun', 'fiş alanları yazılmalı');
+
+        const badReceipt = await invoke(branchController.updateBranch, {
+            user: { company_id: company.id },
+            params: { id: String(branch.id) },
+            body: { review_qr_url: 'javascript:alert(1)' }
+        });
+        assert(badReceipt.statusCode === 400, 'javascript linki reddedilmeli');
+
+        const keptReceipt = await invoke(branchController.updateBranch, {
+            user: { company_id: company.id },
+            params: { id: String(branch.id) },
+            body: { name: 'Merkez' }
+        });
+        assert(keptReceipt.statusCode === 200 && keptReceipt.body.review_qr_url === 'https://g.page/r/test/review', 'fiş alanı korunmalı');
+
+        const clearedReceipt = await invoke(branchController.updateBranch, {
+            user: { company_id: company.id },
+            params: { id: String(branch.id) },
+            body: { review_qr_url: '   ', receipt_footer: '' }
+        });
+        assert(clearedReceipt.statusCode === 200 && !clearedReceipt.body.review_qr_url && !clearedReceipt.body.receipt_footer, 'boş fiş alanı temizlenmeli');
+
+        await invoke(branchController.updateBranch, {
+            user: { company_id: company.id },
+            params: { id: String(branch.id) },
+            body: { review_qr_url: 'https://g.page/r/test/review', receipt_footer: 'Afiyet olsun' }
+        });
+        const receiptRead = await invoke(branchController.receiptSettings, {
+            user: { company_id: company.id, branch_id: branch.id, role: 'Kasa' }
+        });
+        assert(receiptRead.statusCode === 200 && receiptRead.body.company_name === 'Deneme' && receiptRead.body.review_qr_url === 'https://g.page/r/test/review', 'fiş ayarı okunmalı');
+
+        const idemTable = await Table.create({ name: 'Idem', branch_id: branch.id, status: 'Boş' });
+        const idemUser = { id: cashier.id, branch_id: branch.id, company_id: company.id, name: 'Kasa', role: 'Kasa' };
+        const idemBody = {
+            client_request_id: 'idem-key-0001',
+            items: [{ productId: product.id, quantity: 1 }]
+        };
+        const firstAdd = await invoke(orderController.addItems, {
+            app: quiet,
+            user: idemUser,
+            params: { tableId: String(idemTable.id) },
+            body: idemBody
+        });
+        const secondAdd = await invoke(orderController.addItems, {
+            app: quiet,
+            user: idemUser,
+            params: { tableId: String(idemTable.id) },
+            body: { ...idemBody }
+        });
+        assert(firstAdd.statusCode === 200 && secondAdd.statusCode === 200, 'aynı anahtar 200 dönmeli');
+        assert(JSON.stringify(firstAdd.body) === JSON.stringify(secondAdd.body), 'aynı anahtar aynı gövdeyi dönmeli');
+        const idemOrder = await Order.findOne({ where: { table_id: idemTable.id, branch_id: branch.id } });
+        const idemRow = await OrderItem.findOne({ where: { order_id: idemOrder.id } });
+        assert(idemRow && Number(idemRow.quantity) === 1, 'aynı anahtar ikinci kalem yazmamalı');
+
+        const plainAdd = await invoke(orderController.addItems, {
+            app: quiet,
+            user: idemUser,
+            params: { tableId: String(idemTable.id) },
+            body: { items: [{ productId: product.id, quantity: 1 }] }
+        });
+        await idemRow.reload();
+        assert(plainAdd.statusCode === 200 && Number(idemRow.quantity) === 2, `anahtarsız ikinci çağrı kalem yazmalı (${plainAdd.statusCode} / ${Number(idemRow.quantity)})`);
+    } finally {
+        if (prevNode === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNode;
+        if (prevSeed === undefined) delete process.env.SEED_LOCAL_DUMMY;
+        else process.env.SEED_LOCAL_DUMMY = prevSeed;
+        if (prevCors === undefined) delete process.env.CORS_ORIGINS;
+        else process.env.CORS_ORIGINS = prevCors;
+    }
+
+    console.log('FAZ7_OK');
 }
 
 main()

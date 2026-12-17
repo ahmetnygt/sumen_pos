@@ -12,14 +12,17 @@ const { seedLocalDummy } = require('./src/seed/localDummy');
 const { ensureOrderColumns } = require('./src/utils/ensureOrderColumns');
 const { ensureTableColumns } = require('./src/utils/ensureTableColumns');
 const { ensureCompanyColumns } = require('./src/utils/ensureCompanyColumns');
+const { ensureBranchColumns } = require('./src/utils/ensureBranchColumns');
 const { ensureMenuColumns } = require('./src/utils/ensureMenuColumns');
 const { ensureInventoryColumns } = require('./src/utils/ensureInventoryColumns');
 const { warnIfPushDisabled } = require('./src/services/pushService');
+const { corsOrigin } = require('./src/utils/corsOrigins');
 
 const app = express();
 
 app.use(helmet());
-app.use(cors());
+app.set('trust proxy', 1);
+app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', rateLimit({
     windowMs: 60 * 1000,
@@ -36,7 +39,7 @@ app.use('/api', apiRoutes);
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: {
-        origin: "*", // Şimdilik her yere açık, PWA ve Electron'dan erişeceğiz
+        origin: corsOrigin,
         methods: ["GET", "POST", "PUT", "DELETE"]
     }
 });
@@ -81,6 +84,7 @@ sequelize.sync()
         await ensureOrderColumns();
         await ensureTableColumns();
         await ensureCompanyColumns();
+        await ensureBranchColumns();
         await ensureMenuColumns();
         await ensureInventoryColumns();
         await seedLocalDummy();

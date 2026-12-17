@@ -169,7 +169,14 @@ async function ensureMenu(company) {
     }
 }
 
+function shouldSeedLocalDummy(dialect = sequelize.getDialect()) {
+    if (process.env.SEED_LOCAL_DUMMY === 'true') return true;
+    if (process.env.SEED_LOCAL_DUMMY === 'false') return false;
+    return dialect === 'sqlite' && process.env.NODE_ENV !== 'production';
+}
+
 const seedLocalDummy = async () => {
+    if (!shouldSeedLocalDummy()) return;
     let company = await Company.findOne({ where: { code: '2000' } });
     if (!company) company = await createCompany();
     if (company.logo_svg !== DUBLIN_LOGO) {
@@ -179,4 +186,4 @@ const seedLocalDummy = async () => {
     await ensureMenu(company);
 };
 
-module.exports = { seedLocalDummy };
+module.exports = { seedLocalDummy, shouldSeedLocalDummy };

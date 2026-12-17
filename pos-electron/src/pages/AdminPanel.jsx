@@ -82,6 +82,12 @@ const AdminPanel = () => {
                         <h4>Şubeler</h4>
                         <p>Firma şubelerini ekle, kodlarını ve durumlarını yönet.</p>
                     </div>
+
+                    <div className="admin-card" onClick={() => navigate('/printer')}>
+                        <div className="card-icon">🖨️</div>
+                        <h4>Yazıcı</h4>
+                        <p>USB veya ağ yazıcısı, test fişi.</p>
+                    </div>
                 </div>
             </div>
         </div>
